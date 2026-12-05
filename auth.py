@@ -1,10 +1,15 @@
 import base64
 import hashlib
 import io
+import json
 import secrets
 from datetime import datetime, timedelta, timezone
 from functools import wraps
+from http.client import HTTPException
+from urllib.parse import urlencode
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import jwt
 import pyotp
 import qrcode
 from argon2 import PasswordHasher, Type
@@ -22,10 +27,12 @@ from flask import (
     session,
     url_for,
 )
+from sqlalchemy import or_
 
 from models import (
     AuditLog,
     BackupCode,
+    OAuthTransaction,
     PasswordResetToken,
     Role,
     User,
@@ -44,6 +51,24 @@ SESSION_ABSOLUTE_TIMEOUT = timedelta(hours=8)
 RESET_TOKEN_LIFETIME = timedelta(minutes=15)
 LOCKOUT_DURATION = timedelta(minutes=5)
 MAX_FAILED_ATTEMPTS = 5
+GOOGLE_AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
+GOOGLE_JWKS_ENDPOINT = "https://www.googleapis.com/oauth2/v3/certs"
+GOOGLE_FLOW_COOKIE_NAME = "poliklinika_google_flow"
+GOOGLE_FLOW_LIFETIME = timedelta(minutes=10)
+
+
+class GoogleOAuthError(Exception):
+    pass
+
+
+class _RejectRedirects(HTTPRedirectHandler):
+    def redirect_request(self, request, file_pointer, code, message, headers, new_url):
+        return None
+
+
+google_http_client = build_opener(_RejectRedirects())
+
 
 COMMON_PASSWORDS = {
     "1234567890",
@@ -203,6 +228,297 @@ def _verify_password(user, password):
     except (InvalidHashError, VerificationError, VerifyMismatchError):
         valid = False
     return bool(user and user.password_hash and valid)
+
+
+def _google_json_request(url, data=None):
+    headers = {"Accept": "application/json"}
+    if data is not None:
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    google_request = Request(
+        url,
+        data=data,
+        headers=headers,
+        method="POST" if data is not None else "GET",
+    )
+    try:
+        with google_http_client.open(google_request, timeout=10) as response:
+            body = response.read(1_048_577)
+    except (HTTPException, TimeoutError, OSError) as error:
+        raise GoogleOAuthError("google_endpoint_unavailable") from error
+    if len(body) > 1_048_576:
+        raise GoogleOAuthError("google_response_too_large")
+    try:
+        payload = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise GoogleOAuthError("google_response_invalid") from error
+    if not isinstance(payload, dict):
+        raise GoogleOAuthError("google_response_invalid")
+    return payload
+
+
+def _exchange_google_code(code, code_verifier):
+    form_data = urlencode(
+        {
+            "client_id": current_app.config["GOOGLE_CLIENT_ID"],
+            "client_secret": current_app.config["GOOGLE_CLIENT_SECRET"],
+            "code": code,
+            "code_verifier": code_verifier,
+            "redirect_uri": current_app.config["GOOGLE_REDIRECT_URI"],
+            "grant_type": "authorization_code",
+        }
+    ).encode("ascii")
+    token_response = _google_json_request(GOOGLE_TOKEN_ENDPOINT, form_data)
+    id_token = token_response.get("id_token")
+    if not isinstance(id_token, str) or not id_token:
+        raise GoogleOAuthError("id_token_missing")
+    return id_token
+
+
+def _verify_google_id_token(id_token, expected_nonce):
+    client_id = current_app.config["GOOGLE_CLIENT_ID"]
+    try:
+        header = jwt.get_unverified_header(id_token)
+    except jwt.PyJWTError as error:
+        raise GoogleOAuthError("id_token_invalid") from error
+    if (
+        header.get("alg") != "RS256"
+        or not isinstance(header.get("kid"), str)
+        or not header["kid"]
+    ):
+        raise GoogleOAuthError("id_token_signing_key_invalid")
+
+    jwks = _google_json_request(GOOGLE_JWKS_ENDPOINT)
+    keys = jwks.get("keys")
+    if not isinstance(keys, list):
+        raise GoogleOAuthError("google_jwks_invalid")
+    matching_keys = [
+        key
+        for key in keys
+        if isinstance(key, dict)
+        and key.get("kid") == header["kid"]
+        and key.get("kty") == "RSA"
+        and key.get("use", "sig") == "sig"
+        and key.get("alg", "RS256") == "RS256"
+    ]
+    if len(matching_keys) != 1:
+        raise GoogleOAuthError("id_token_signing_key_invalid")
+    try:
+        signing_key = jwt.algorithms.RSAAlgorithm.from_jwk(
+            json.dumps(matching_keys[0])
+        )
+        claims = jwt.decode(
+            id_token,
+            signing_key,
+            algorithms=["RS256"],
+            audience=client_id,
+            issuer=["https://accounts.google.com", "accounts.google.com"],
+            options={
+                "require": ["iss", "aud", "exp", "sub", "nonce"],
+            },
+        )
+    except (jwt.PyJWTError, TypeError, ValueError, KeyError) as error:
+        raise GoogleOAuthError("id_token_invalid") from error
+
+    token_nonce = claims.get("nonce")
+    if not isinstance(token_nonce, str) or not secrets.compare_digest(
+        token_nonce, expected_nonce
+    ):
+        raise GoogleOAuthError("id_token_nonce_invalid")
+    audience = claims.get("aud")
+    authorized_party = claims.get("azp")
+    if authorized_party is not None and authorized_party != client_id:
+        raise GoogleOAuthError("id_token_authorized_party_invalid")
+    if isinstance(audience, list) and len(audience) > 1 and not authorized_party:
+        raise GoogleOAuthError("id_token_authorized_party_invalid")
+    if claims.get("email_verified") is not True:
+        raise GoogleOAuthError("google_email_not_verified")
+    email = _normalize_email(claims.get("email"))
+    if not email or not isinstance(claims.get("sub"), str) or not claims["sub"]:
+        raise GoogleOAuthError("google_identity_invalid")
+    claims["email"] = email
+    return claims
+
+
+def _google_user_for_identity(claims):
+    google_sub = claims["sub"]
+    email = claims["email"]
+    user = db.session.execute(
+        db.select(User).where(User.google_sub == google_sub)
+    ).scalar_one_or_none()
+    email_owner = db.session.execute(
+        db.select(User).where(User.email == email)
+    ).scalar_one_or_none()
+
+    if user:
+        if email_owner and email_owner.id != user.id:
+            raise GoogleOAuthError("google_email_account_conflict")
+        return user
+    if email_owner:
+        if email_owner.password_hash and not email_owner.google_sub:
+            email_owner.google_sub = google_sub
+            _audit("google_account_linked", "success", user=email_owner)
+            db.session.commit()
+            return email_owner
+        raise GoogleOAuthError("google_account_link_rejected")
+
+    patient_role = db.session.execute(
+        db.select(Role).where(Role.name == "bemor")
+    ).scalar_one()
+    user = User(email=email, google_sub=google_sub)
+    user.roles.append(patient_role)
+    db.session.add(user)
+    db.session.flush()
+    _audit("google_register", "success", user=user)
+    db.session.commit()
+    return user
+
+
+@auth.get("/auth/google")
+def google_login():
+    client_id = current_app.config.get("GOOGLE_CLIENT_ID")
+    redirect_uri = current_app.config.get("GOOGLE_REDIRECT_URI")
+    if not client_id or not redirect_uri or not current_app.config.get(
+        "GOOGLE_CLIENT_SECRET"
+    ):
+        _audit("google_oauth_configuration_error", "failed")
+        db.session.commit()
+        return "Google OAuth is not configured.", 503
+
+    now = utc_now()
+    browser_token = secrets.token_urlsafe(32)
+    browser_token_hash = _token_hash(browser_token)
+    cleanup_conditions = [
+        OAuthTransaction.expires_at <= now,
+        OAuthTransaction.consumed_at.is_not(None),
+    ]
+    previous_browser_token = request.cookies.get(GOOGLE_FLOW_COOKIE_NAME)
+    if previous_browser_token:
+        cleanup_conditions.append(
+            OAuthTransaction.browser_token_hash
+            == _token_hash(previous_browser_token)
+        )
+    db.session.query(OAuthTransaction).filter(
+        or_(*cleanup_conditions)
+    ).delete(synchronize_session=False)
+
+    state = secrets.token_urlsafe(32)
+    nonce = secrets.token_urlsafe(32)
+    code_verifier = secrets.token_urlsafe(64)
+    code_challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(code_verifier.encode("ascii")).digest()
+    ).rstrip(b"=").decode("ascii")
+    db.session.add(
+        OAuthTransaction(
+            browser_token_hash=browser_token_hash,
+            state=state,
+            nonce=nonce,
+            code_verifier=code_verifier,
+            created_at=now,
+            expires_at=now + GOOGLE_FLOW_LIFETIME,
+        )
+    )
+    db.session.commit()
+
+    authorization_url = GOOGLE_AUTHORIZATION_ENDPOINT + "?" + urlencode(
+        {
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": "openid email profile",
+            "state": state,
+            "nonce": nonce,
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+        }
+    )
+    response = make_response(redirect(authorization_url))
+    response.set_cookie(
+        GOOGLE_FLOW_COOKIE_NAME,
+        browser_token,
+        max_age=int(GOOGLE_FLOW_LIFETIME.total_seconds()),
+        httponly=True,
+        secure=current_app.config["SESSION_COOKIE_SECURE"],
+        samesite="Lax",
+        path="/",
+    )
+    return response
+
+
+@auth.get("/auth/google/callback")
+def google_callback():
+    received_state = request.args.get("state", "")
+    browser_token = request.cookies.get(GOOGLE_FLOW_COOKIE_NAME, "")
+    transaction = None
+    if browser_token:
+        transaction = db.session.execute(
+            db.select(OAuthTransaction).where(
+                OAuthTransaction.browser_token_hash == _token_hash(browser_token),
+                OAuthTransaction.consumed_at.is_(None),
+            )
+        ).scalar_one_or_none()
+
+    if (
+        not received_state
+        or not transaction
+        or _utc(transaction.expires_at) <= utc_now()
+        or not secrets.compare_digest(transaction.state, received_state)
+    ):
+        _audit(
+            "OAUTH_STATE_MISMATCH",
+            "failed",
+            target="/auth/google/callback",
+        )
+        db.session.commit()
+        return "OAuth state mismatch.", 403
+
+    g.clear_google_flow_cookie = True
+    consumed = db.session.execute(
+        db.update(OAuthTransaction)
+        .where(
+            OAuthTransaction.id == transaction.id,
+            OAuthTransaction.consumed_at.is_(None),
+        )
+        .values(consumed_at=utc_now())
+    )
+    if consumed.rowcount != 1:
+        _audit(
+            "OAUTH_STATE_MISMATCH",
+            "failed",
+            target="/auth/google/callback",
+        )
+        db.session.commit()
+        return "OAuth state mismatch.", 403
+    db.session.commit()
+
+    code = request.args.get("code", "")
+    if not code:
+        _audit("google_oauth_callback_invalid", "failed")
+        db.session.commit()
+        return "Google authorization failed.", 401
+
+    try:
+        id_token = _exchange_google_code(code, transaction.code_verifier)
+        claims = _verify_google_id_token(id_token, transaction.nonce)
+        user = _google_user_for_identity(claims)
+    except GoogleOAuthError as error:
+        _audit(
+            "google_oauth_failed",
+            "failed",
+            details=str(error),
+        )
+        db.session.commit()
+        return "Google authentication failed.", 401
+
+    if user.locked_until and _utc(user.locked_until) > utc_now():
+        _audit("google_login_blocked", "locked", user=user)
+        db.session.commit()
+        return "Account is temporarily locked.", 403
+    if user.is_2fa_enabled and user.totp_secret:
+        session["pending_2fa_user_id"] = user.id
+        _audit("google_login_pending_2fa", "success", user=user)
+        db.session.commit()
+        return redirect(url_for("auth.verify_2fa"))
+    return _login_response(user)
 
 
 @auth.route("/register", methods=["GET", "POST"])
@@ -541,9 +857,17 @@ def register_auth(app):
     def clear_revoked_auth_cookie(response):
         if getattr(g, "clear_auth_cookie", False):
             response.delete_cookie(AUTH_COOKIE_NAME, path="/", samesite="Lax")
-        if request.path in {"/forgot-password", "/reset-password"}:
+        if getattr(g, "clear_google_flow_cookie", False):
+            response.delete_cookie(
+                GOOGLE_FLOW_COOKIE_NAME, path="/", samesite="Lax"
+            )
+        if request.path in {
+            "/forgot-password",
+            "/reset-password",
+            "/auth/google/callback",
+        }:
             response.headers["Cache-Control"] = "no-store"
-        if request.path == "/reset-password":
+        if request.path in {"/reset-password", "/auth/google/callback"}:
             response.headers["Referrer-Policy"] = "no-referrer"
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
