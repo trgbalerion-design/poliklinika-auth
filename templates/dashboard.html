@@ -26,7 +26,7 @@
     {% if assigned_patients %}
       <ul class="list-group mb-3">
         {% for patient in assigned_patients %}
-          <li class="list-group-item">{{ patient.email }}</li>
+          <li class="list-group-item">{{ patient.display_name or patient.email }}</li>
         {% endfor %}
       </ul>
     {% else %}
@@ -37,7 +37,7 @@
       <ul class="list-group">
         {% for record in records %}
           <li class="list-group-item d-flex justify-content-between align-items-center">
-            {{ record.patient.email }} · Karta #{{ record.id }}
+            {{ record.patient.display_name or record.patient.email }} · Karta #{{ record.id }}
             <a class="btn btn-sm btn-outline-primary" href="{{ url_for('rbac.record_detail', record_id=record.id) }}">Ochish</a>
           </li>
         {% endfor %}
@@ -55,7 +55,7 @@
       <ul class="list-group">
         {% for record in nurse_records %}
           <li class="list-group-item d-flex justify-content-between align-items-center">
-            {{ record.patient.email }} · Karta #{{ record.id }}
+            {{ record.patient.display_name or record.patient.email }} · Karta #{{ record.id }}
             <a class="btn btn-sm btn-outline-primary" href="{{ url_for('rbac.record_detail', record_id=record.id) }}">Ko'rsatkichlar</a>
           </li>
         {% endfor %}
@@ -74,13 +74,13 @@
       <div class="col-md-5">
         <label class="form-label" for="assignment-patient">Bemor</label>
         <select class="form-select" id="assignment-patient" name="patient_id" required>
-          {% for patient in patients %}<option value="{{ patient.id }}">{{ patient.email }}</option>{% endfor %}
+          {% for patient in patients %}<option value="{{ patient.id }}">{{ patient.display_name or patient.email }} ({{ patient.email }})</option>{% endfor %}
         </select>
       </div>
       <div class="col-md-5">
         <label class="form-label" for="assignment-doctor">Shifokor</label>
         <select class="form-select" id="assignment-doctor" name="doctor_id" required>
-          {% for doctor in doctors %}<option value="{{ doctor.id }}">{{ doctor.email }}</option>{% endfor %}
+          {% for doctor in doctors %}<option value="{{ doctor.id }}">{{ doctor.display_name or doctor.email }} ({{ doctor.email }})</option>{% endfor %}
         </select>
       </div>
       <div class="col-md-2 d-flex align-items-end">
@@ -94,13 +94,13 @@
       <div class="col-md-5">
         <label class="form-label" for="record-patient">Bemor</label>
         <select class="form-select" id="record-patient" name="patient_id" required>
-          {% for patient in patients %}<option value="{{ patient.id }}">{{ patient.email }}</option>{% endfor %}
+          {% for patient in patients %}<option value="{{ patient.id }}">{{ patient.display_name or patient.email }} ({{ patient.email }})</option>{% endfor %}
         </select>
       </div>
       <div class="col-md-5">
         <label class="form-label" for="record-doctor">Mas'ul shifokor</label>
         <select class="form-select" id="record-doctor" name="doctor_id" required>
-          {% for doctor in doctors %}<option value="{{ doctor.id }}">{{ doctor.email }}</option>{% endfor %}
+          {% for doctor in doctors %}<option value="{{ doctor.id }}">{{ doctor.display_name or doctor.email }} ({{ doctor.email }})</option>{% endfor %}
         </select>
       </div>
       <div class="col-md-2 d-flex align-items-end">
@@ -113,7 +113,7 @@
       <ul class="list-group">
         {% for record in registrator_records %}
           <li class="list-group-item d-flex justify-content-between align-items-center">
-            {{ record.patient.email }} · Karta #{{ record.id }}
+            {{ record.patient.display_name or record.patient.email }} · Karta #{{ record.id }}
             <a class="btn btn-sm btn-outline-primary" href="{{ url_for('rbac.record_detail', record_id=record.id) }}">Ma'lumot</a>
           </li>
         {% endfor %}

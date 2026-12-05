@@ -17,7 +17,7 @@
         {% set user_role_names = user.roles|map(attribute='name')|list %}
         <tr>
           <td>{{ user.id }}</td>
-          <td>{{ user.email }}</td>
+          <td>{{ user.display_name or user.email }} <span class="text-body-secondary">({{ user.email }})</span></td>
           <td>
             {% if user.id == current_user.id %}
               {{ user_role_names|join(', ') }}

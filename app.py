@@ -109,6 +109,14 @@ def create_app(test_config=None):
                 text("ALTER TABLE medical_records ADD COLUMN vitals JSON")
             )
             db.session.commit()
+        user_columns = {
+            column["name"] for column in inspect(db.engine).get_columns("users")
+        }
+        if "display_name" not in user_columns:
+            db.session.execute(
+                text("ALTER TABLE users ADD COLUMN display_name VARCHAR(120)")
+            )
+            db.session.commit()
         existing_record_assignments = db.session.execute(
             db.select(
                 MedicalRecord.patient_id,

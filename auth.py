@@ -825,6 +825,12 @@ def register_auth(app):
             if not submitted or not expected or not secrets.compare_digest(
                 submitted, expected
             ):
+                _audit(
+                    "ACCESS_DENIED",
+                    "denied",
+                    details="csrf_validation_failed",
+                )
+                db.session.commit()
                 abort(400, description="CSRF token is missing or invalid.")
 
         token = request.cookies.get(AUTH_COOKIE_NAME)
@@ -861,13 +867,18 @@ def register_auth(app):
             response.delete_cookie(
                 GOOGLE_FLOW_COOKIE_NAME, path="/", samesite="Lax"
             )
-        if request.path in {
-            "/forgot-password",
-            "/reset-password",
-            "/auth/google/callback",
-        }:
+        sensitive_page = (
+            request.path in {
+                "/dashboard",
+                "/forgot-password",
+                "/reset-password",
+                "/auth/google/callback",
+            }
+            or request.path.startswith("/records/")
+            or request.path.startswith("/admin")
+        )
+        if sensitive_page:
             response.headers["Cache-Control"] = "no-store"
-        if request.path in {"/reset-password", "/auth/google/callback"}:
             response.headers["Referrer-Policy"] = "no-referrer"
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")

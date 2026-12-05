@@ -14,7 +14,13 @@ Copy-Item .env.example .env
 ```
 
 `.env` faylida `SECRET_KEY` qiymatini o'zingiz yaratgan maxfiy qiymatga
-almashtiring. So'ng:
+almashtiring. PowerShell'da xavfsiz tasodifiy qiymat yaratish:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+So'ng:
 
 ```powershell
 python app.py
@@ -76,3 +82,44 @@ vitals (qon bosimi, harorat) kiritishi, shifokor esa biriktirilgan kartadagi
 tashxis va retseptlarni tahrirlashi mumkin. Registrator tashxisni, hamshira
 tashxis/retseptni o'zgartira olmaydi; rad etilgan amallar va Break-glass
 sababi audit jurnaliga yoziladi.
+
+## Demo foydalanuvchilar
+
+Demo hisoblari va namunaviy tibbiy kartalarni yaratish uchun:
+
+```powershell
+python seed.py
+```
+
+Skript mavjud foydalanuvchining parolini yoki namunaviy kartani qayta
+yozmaydi; demo roli yoki bemor-shifokor biriktirishi yo'q bo'lsa, uni
+qo'shadi. Yangi demo hisoblarining barchasiga
+`Poliklinika2026!` paroli qo'yiladi:
+
+| Email | Rol |
+|---|---|
+| `admin@poliklinika.uz` | admin |
+| `aliyev@poliklinika.uz` | shifokor (Dr. Aliyev) |
+| `karimova@poliklinika.uz` | shifokor (Dr. Karimova) |
+| `hamshira@poliklinika.uz` | hamshira |
+| `registrator@poliklinika.uz` | registrator |
+| `bemor1@poliklinika.uz` | bemor (Dr. Aliyevga biriktirilgan) |
+| `bemor2@poliklinika.uz` | bemor (Dr. Karimovaga biriktirilgan) |
+
+Bu hisoblar faqat lokal demo uchun. Umumiy parolni ishlab chiqarish
+serverida ishlatmang; demo ma'lumotlarini serverga joylashdan oldin olib
+tashlang yoki parollarini almashtiring.
+
+## T1–T12 xavfsizlik ssenariylari
+
+Virtual muhit va bog'liqliklar o'rnatilgandan keyin quyidagini ishga tushiring:
+
+```powershell
+python test_security.py
+```
+
+Skript alohida, in-memory SQLite bazasidan foydalanib, T1–T12 ssenariylarining
+har biri uchun kutilgan natija, haqiqiy natija va PASS/FAIL holatini chiqaradi.
+OAuth testlari Google'ga so'rov yubormaydi: token almashinuvi va JWKS javoblari
+test ichida mock qilinadi. Biror ssenariy muvaffaqiyatsiz bo'lsa, skript noldan
+farqli exit code bilan tugaydi.

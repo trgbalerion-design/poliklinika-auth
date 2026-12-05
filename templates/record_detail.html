@@ -18,7 +18,7 @@
   <div class="d-flex justify-content-between align-items-start mb-3">
     <div>
       <h1 class="h3">Tibbiy karta #{{ record.id }}</h1>
-      <p class="text-body-secondary mb-0">Bemor: {{ record.patient.email }} · {{ record.created_at }}</p>
+      <p class="text-body-secondary mb-0">Bemor: {{ record.patient.display_name or record.patient.email }} · {{ record.created_at }}</p>
     </div>
     <a class="btn btn-outline-secondary" href="{{ url_for('rbac.dashboard') }}">Orqaga</a>
   </div>
@@ -63,7 +63,7 @@
     <div class="alert alert-info" role="status">
       Registrator tibbiy tashxis va retseptlarni ko'ra olmaydi.
     </div>
-    <p>Mas'ul shifokor: {{ record.doctor.email }}</p>
+    <p>Mas'ul shifokor: {{ record.doctor.display_name or record.doctor.email }}</p>
   {% endif %}
 
   {% if mode == 'doctor' %}
