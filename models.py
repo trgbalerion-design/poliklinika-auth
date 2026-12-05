@@ -32,6 +32,9 @@ class User(db.Model):
     sessions = db.relationship(
         "UserSession", back_populates="user", cascade="all, delete-orphan"
     )
+    backup_codes = db.relationship(
+        "BackupCode", back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class Role(db.Model):
@@ -52,12 +55,43 @@ class UserSession(db.Model):
     )
     session_token_hash = db.Column(db.String(255), unique=True, nullable=False)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
+    last_activity_at = db.Column(
+        db.DateTime(timezone=True), nullable=False, default=utc_now
+    )
     expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
     revoked_at = db.Column(db.DateTime(timezone=True), nullable=True)
     ip_address = db.Column(db.String(45), nullable=True)
     user_agent = db.Column(db.String(512), nullable=True)
 
     user = db.relationship("User", back_populates="sessions")
+
+
+class BackupCode(db.Model):
+    __tablename__ = "backup_codes"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
+    )
+    code_hash = db.Column(db.String(64), unique=True, nullable=False)
+    used_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    user = db.relationship("User", back_populates="backup_codes")
+
+
+class PasswordResetToken(db.Model):
+    __tablename__ = "password_reset_tokens"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
+    )
+    token_hash = db.Column(db.String(64), unique=True, nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    used_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    user = db.relationship("User")
 
 
 class MedicalRecord(db.Model):
