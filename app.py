@@ -1,11 +1,19 @@
 import os
 import secrets
 
+import click
 from dotenv import load_dotenv
 from flask import Flask, render_template
 from sqlalchemy import inspect, text
 
-from models import Role, db
+from models import (
+    AuditLog,
+    MedicalRecord,
+    PatientDoctorAssignment,
+    Role,
+    User,
+    db,
+)
 
 load_dotenv()
 
@@ -20,6 +28,9 @@ def create_app(test_config=None):
         SQLALCHEMY_DATABASE_URI=os.getenv("DATABASE_URL", "sqlite:///poliklinika.db"),
         SQLALCHEMY_TRACK_MODIFICATIONS=False,
         DEBUG=os.getenv("FLASK_DEBUG") == "1",
+        GOOGLE_CLIENT_ID=os.getenv("GOOGLE_CLIENT_ID"),
+        GOOGLE_CLIENT_SECRET=os.getenv("GOOGLE_CLIENT_SECRET"),
+        GOOGLE_REDIRECT_URI=os.getenv("GOOGLE_REDIRECT_URI"),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.getenv("SESSION_COOKIE_SECURE") == "1",
@@ -37,12 +48,41 @@ def create_app(test_config=None):
     db.init_app(app)
 
     from auth import register_auth
+    from rbac import register_rbac
 
     register_auth(app)
+    register_rbac(app)
 
     @app.get("/")
     def index():
         return render_template("base.html", title="Poliklinika")
+
+    @app.cli.command("grant-admin")
+    @click.argument("email")
+    def grant_admin(email):
+        """Grant the initial admin role to an existing account."""
+        normalized_email = email.strip().casefold()
+        user = db.session.execute(
+            db.select(User).where(User.email == normalized_email)
+        ).scalar_one_or_none()
+        if user is None:
+            raise click.ClickException("No account found for that email.")
+        admin_role = db.session.execute(
+            db.select(Role).where(Role.name == "admin")
+        ).scalar_one()
+        if admin_role not in user.roles:
+            user.roles.append(admin_role)
+            db.session.add(
+                AuditLog(
+                    user_id=user.id,
+                    action="ROLE_CHANGE",
+                    target_resource="user:" + str(user.id),
+                    status="success",
+                    details="role=admin; source=cli_bootstrap",
+                )
+            )
+            db.session.commit()
+        click.echo("Admin role is assigned.")
 
     with app.app_context():
         db.create_all()
@@ -60,6 +100,37 @@ def create_app(test_config=None):
                 )
             )
             db.session.commit()
+        record_columns = {
+            column["name"]
+            for column in inspect(db.engine).get_columns("medical_records")
+        }
+        if "vitals" not in record_columns:
+            db.session.execute(
+                text("ALTER TABLE medical_records ADD COLUMN vitals JSON")
+            )
+            db.session.commit()
+        existing_record_assignments = db.session.execute(
+            db.select(
+                MedicalRecord.patient_id,
+                MedicalRecord.doctor_id,
+            ).distinct()
+        ).all()
+        for patient_id, doctor_id in existing_record_assignments:
+            assignment_id = db.session.execute(
+                db.select(PatientDoctorAssignment.id).where(
+                    PatientDoctorAssignment.patient_id == patient_id,
+                    PatientDoctorAssignment.doctor_id == doctor_id,
+                )
+            ).scalar_one_or_none()
+            if assignment_id is None:
+                db.session.add(
+                    PatientDoctorAssignment(
+                        patient_id=patient_id,
+                        doctor_id=doctor_id,
+                        assigned_by=None,
+                        is_active=True,
+                    )
+                )
         existing_roles = {
             role.name for role in db.session.execute(db.select(Role)).scalars()
         }
