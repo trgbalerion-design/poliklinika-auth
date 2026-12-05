@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-7">
+    <h1 class="h3">Favqulodda kirish (Break-glass)</h1>
+    <div class="alert alert-warning" role="alert">
+      Bu ruxsat faqat ushbu kartani o'qish uchun 15 daqiqaga beriladi.
+      Har bir urinish va kiritilgan sabab audit jurnaliga yoziladi.
+    </div>
+    {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+    <form method="post">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <div class="mb-3">
+        <label class="form-label" for="reason">Favqulodda sabab (kamida 10 belgi)</label>
+        <textarea class="form-control" id="reason" name="reason" rows="4"
+                  minlength="10" required></textarea>
+      </div>
+      <button class="btn btn-warning" type="submit">Sababni qayd etib kirish</button>
+      <a class="btn btn-outline-secondary" href="{{ url_for('rbac.dashboard') }}">Bekor qilish</a>
+    </form>
+  </div>
+</div>
+{% endblock %}

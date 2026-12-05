@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="h3 mb-4">Boshqaruv paneli</h1>
+
+{% if 'bemor' in roles %}
+  <section class="mb-5">
+    <h2 class="h5">Mening tibbiy kartalarim</h2>
+    {% if patient_records %}
+      <ul class="list-group">
+        {% for record in patient_records %}
+          <li class="list-group-item d-flex justify-content-between align-items-center">
+            Karta #{{ record.id }} · {{ record.created_at }}
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('rbac.record_detail', record_id=record.id) }}">Ko'rish</a>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="text-body-secondary">Hozircha tibbiy karta yo'q.</p>
+    {% endif %}
+  </section>
+{% endif %}
+
+{% if 'shifokor' in roles %}
+  <section class="mb-5">
+    <h2 class="h5">Menga biriktirilgan bemorlar</h2>
+    {% if assigned_patients %}
+      <ul class="list-group mb-3">
+        {% for patient in assigned_patients %}
+          <li class="list-group-item">{{ patient.email }}</li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="text-body-secondary">Biriktirilgan bemorlar yo'q.</p>
+    {% endif %}
+    <h3 class="h6">Biriktirilgan kartalar</h3>
+    {% if records %}
+      <ul class="list-group">
+        {% for record in records %}
+          <li class="list-group-item d-flex justify-content-between align-items-center">
+            {{ record.patient.email }} · Karta #{{ record.id }}
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('rbac.record_detail', record_id=record.id) }}">Ochish</a>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="text-body-secondary">Biriktirilgan karta yo'q.</p>
+    {% endif %}
+  </section>
+{% endif %}
+
+{% if 'hamshira' in roles %}
+  <section class="mb-5">
+    <h2 class="h5">Ko'rsatkichlar kiritish</h2>
+    {% if nurse_records %}
+      <ul class="list-group">
+        {% for record in nurse_records %}
+          <li class="list-group-item d-flex justify-content-between align-items-center">
+            {{ record.patient.email }} · Karta #{{ record.id }}
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('rbac.record_detail', record_id=record.id) }}">Ko'rsatkichlar</a>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="text-body-secondary">Tibbiy karta yo'q.</p>
+    {% endif %}
+  </section>
+{% endif %}
+
+{% if 'registrator' in roles %}
+  <section class="mb-5">
+    <h2 class="h5">Bemorni shifokorga biriktirish</h2>
+    <form method="post" action="{{ url_for('rbac.assign_patient') }}" class="row g-2 mb-4">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <div class="col-md-5">
+        <label class="form-label" for="assignment-patient">Bemor</label>
+        <select class="form-select" id="assignment-patient" name="patient_id" required>
+          {% for patient in patients %}<option value="{{ patient.id }}">{{ patient.email }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-5">
+        <label class="form-label" for="assignment-doctor">Shifokor</label>
+        <select class="form-select" id="assignment-doctor" name="doctor_id" required>
+          {% for doctor in doctors %}<option value="{{ doctor.id }}">{{ doctor.email }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2 d-flex align-items-end">
+        <button class="btn btn-primary" type="submit">Biriktirish</button>
+      </div>
+    </form>
+
+    <h2 class="h5">Yangi tibbiy karta ochish</h2>
+    <form method="post" action="{{ url_for('rbac.create_record') }}" class="row g-2 mb-4">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <div class="col-md-5">
+        <label class="form-label" for="record-patient">Bemor</label>
+        <select class="form-select" id="record-patient" name="patient_id" required>
+          {% for patient in patients %}<option value="{{ patient.id }}">{{ patient.email }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-5">
+        <label class="form-label" for="record-doctor">Mas'ul shifokor</label>
+        <select class="form-select" id="record-doctor" name="doctor_id" required>
+          {% for doctor in doctors %}<option value="{{ doctor.id }}">{{ doctor.email }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2 d-flex align-items-end">
+        <button class="btn btn-success" type="submit">Karta ochish</button>
+      </div>
+    </form>
+
+    <h2 class="h5">Kartalar</h2>
+    {% if registrator_records %}
+      <ul class="list-group">
+        {% for record in registrator_records %}
+          <li class="list-group-item d-flex justify-content-between align-items-center">
+            {{ record.patient.email }} · Karta #{{ record.id }}
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('rbac.record_detail', record_id=record.id) }}">Ma'lumot</a>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="text-body-secondary">Tibbiy karta yo'q.</p>
+    {% endif %}
+  </section>
+{% endif %}
+
+{% if 'admin' in roles %}
+  <section>
+    <h2 class="h5">Administrator</h2>
+    <p>Foydalanuvchilar, rollar, sessiyalar va audit jurnali uchun
+      <a href="{{ url_for('rbac.admin_panel') }}">admin panelini oching</a>.</p>
+  </section>
+{% endif %}
+{% endblock %}

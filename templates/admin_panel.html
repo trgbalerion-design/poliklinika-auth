@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="h3 mb-4">Administrator paneli</h1>
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+    <div class="alert alert-{{ category }}" role="alert">{{ message }}</div>
+  {% endfor %}
+{% endwith %}
+
+<section class="mb-5">
+  <h2 class="h5">Foydalanuvchilar va rollar</h2>
+  <div class="table-responsive">
+    <table class="table table-striped align-middle">
+      <thead><tr><th>ID</th><th>Email</th><th>Rollar</th><th>Amal</th></tr></thead>
+      <tbody>
+      {% for user in users %}
+        {% set user_role_names = user.roles|map(attribute='name')|list %}
+        <tr>
+          <td>{{ user.id }}</td>
+          <td>{{ user.email }}</td>
+          <td>
+            {% if user.id == current_user.id %}
+              {{ user_role_names|join(', ') }}
+            {% else %}
+              <form id="roles-{{ user.id }}" method="post" action="{{ url_for('rbac.update_user_roles', user_id=user.id) }}">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <div class="d-flex flex-wrap gap-2">
+                  {% for role in roles %}
+                    <label class="form-check-label">
+                      <input class="form-check-input" type="checkbox" name="roles"
+                             value="{{ role.name }}" {% if role.name in user_role_names %}checked{% endif %}>
+                      {{ role.name }}
+                    </label>
+                  {% endfor %}
+                </div>
+              </form>
+            {% endif %}
+          </td>
+          <td>
+            {% if user.id == current_user.id %}
+              <span class="text-body-secondary">O'z rolingizni o'zgartira olmaysiz</span>
+            {% else %}
+              <button class="btn btn-sm btn-primary" type="submit" form="roles-{{ user.id }}">Saqlash</button>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="mb-5">
+  <h2 class="h5">Faol sessiyalar</h2>
+  <div class="table-responsive">
+    <table class="table table-striped align-middle">
+      <thead><tr><th>Foydalanuvchi</th><th>Yaratildi</th><th>Oxirgi faollik</th><th>Tugaydi</th><th>IP</th><th>Amal</th></tr></thead>
+      <tbody>
+      {% for auth_session in active_sessions %}
+        <tr>
+          <td>{{ auth_session.user.email }}</td>
+          <td>{{ auth_session.created_at }}</td>
+          <td>{{ auth_session.last_activity_at }}</td>
+          <td>{{ auth_session.expires_at }}</td>
+          <td>{{ auth_session.ip_address or "—" }}</td>
+          <td>
+            <form method="post" action="{{ url_for('rbac.revoke_session', session_id=auth_session.id) }}">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-sm btn-outline-danger" type="submit">Bekor qilish</button>
+            </form>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="6" class="text-body-secondary">Faol sessiyalar yo'q.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <h2 class="h5">So'nggi audit yozuvlari</h2>
+  <div class="table-responsive">
+    <table class="table table-sm table-striped">
+      <thead><tr><th>Vaqt</th><th>Foydalanuvchi ID</th><th>Amal</th><th>Maqsad</th><th>IP</th><th>Holat</th><th>Tafsilot</th></tr></thead>
+      <tbody>
+      {% for entry in audit_logs %}
+        <tr>
+          <td>{{ entry.timestamp }}</td>
+          <td>{{ entry.user_id or "—" }}</td>
+          <td>{{ entry.action }}</td>
+          <td>{{ entry.target_resource or "—" }}</td>
+          <td>{{ entry.ip_address or "—" }}</td>
+          <td>{{ entry.status }}</td>
+          <td class="text-break">{{ entry.details or "—" }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7" class="text-body-secondary">Audit yozuvlari yo'q.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

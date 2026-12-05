@@ -16,7 +16,11 @@
         <a class="navbar-brand" href="{{ url_for('index') }}">Poliklinika</a>
         <div class="navbar-nav ms-auto align-items-lg-center gap-lg-3">
           {% if current_user %}
+            <a class="nav-link text-white" href="{{ url_for('rbac.dashboard') }}">Boshqaruv</a>
             <a class="nav-link text-white" href="{{ url_for('auth.setup_2fa') }}">2FA</a>
+            {% if current_user.roles|map(attribute='name')|select('equalto', 'admin')|list %}
+              <a class="nav-link text-white" href="{{ url_for('rbac.admin_panel') }}">Admin</a>
+            {% endif %}
             <form method="post" action="{{ url_for('auth.logout') }}" class="m-0">
               <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
               <button class="btn btn-outline-light btn-sm" type="submit">Chiqish</button>

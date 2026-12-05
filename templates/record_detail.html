@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block content %}
+{% if denied %}
+  <div class="row justify-content-center">
+    <div class="col-lg-7">
+      <div class="alert alert-danger" role="alert">
+        Ushbu tibbiy kartaga kirish uchun ruxsatingiz yo'q.
+      </div>
+      {% if can_break_glass %}
+        <a class="btn btn-warning" href="{{ url_for('rbac.break_glass', record_id=record_id) }}">
+          Favqulodda kirish (Break-glass)
+        </a>
+      {% endif %}
+      <a class="btn btn-outline-secondary" href="{{ url_for('rbac.dashboard') }}">Boshqaruvga qaytish</a>
+    </div>
+  </div>
+{% else %}
+  <div class="d-flex justify-content-between align-items-start mb-3">
+    <div>
+      <h1 class="h3">Tibbiy karta #{{ record.id }}</h1>
+      <p class="text-body-secondary mb-0">Bemor: {{ record.patient.email }} · {{ record.created_at }}</p>
+    </div>
+    <a class="btn btn-outline-secondary" href="{{ url_for('rbac.dashboard') }}">Orqaga</a>
+  </div>
+
+  {% if mode == 'break_glass' %}
+    <div class="alert alert-warning" role="alert">
+      Break-glass: faqat o'qish ruxsati.
+      Ruxsat {{ grant.expires_at }} da tugaydi. Sabab: {{ grant.reason }}
+    </div>
+  {% endif %}
+  {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+
+  {% if mode in ['patient', 'doctor', 'break_glass'] %}
+    <section class="card mb-4">
+      <div class="card-body">
+        <h2 class="h5">Tashxis</h2>
+        <p>{{ record.diagnosis or "Hali kiritilmagan" }}</p>
+        <h2 class="h5">Retseptlar</h2>
+        <p>{{ record.prescriptions or "Hali kiritilmagan" }}</p>
+        <h2 class="h5">Umumiy ko'rsatkichlar</h2>
+        {% if record.vitals %}
+          <p>Qon bosimi: {{ record.vitals.get('blood_pressure') or "—" }}</p>
+          <p>Harorat: {{ record.vitals.get('temperature_c') or "—" }} °C</p>
+        {% else %}
+          <p class="text-body-secondary">Hali kiritilmagan.</p>
+        {% endif %}
+      </div>
+    </section>
+  {% elif mode == 'nurse' %}
+    <section class="card mb-4">
+      <div class="card-body">
+        <h2 class="h5">Umumiy ko'rsatkichlar</h2>
+        {% if record.vitals %}
+          <p>Qon bosimi: {{ record.vitals.get('blood_pressure') or "—" }}</p>
+          <p>Harorat: {{ record.vitals.get('temperature_c') or "—" }} °C</p>
+        {% else %}
+          <p class="text-body-secondary">Hali kiritilmagan.</p>
+        {% endif %}
+      </div>
+    </section>
+  {% else %}
+    <div class="alert alert-info" role="status">
+      Registrator tibbiy tashxis va retseptlarni ko'ra olmaydi.
+    </div>
+    <p>Mas'ul shifokor: {{ record.doctor.email }}</p>
+  {% endif %}
+
+  {% if mode == 'doctor' %}
+    <section class="card">
+      <div class="card-body">
+        <h2 class="h5">Tashxis va retseptni tahrirlash</h2>
+        <form method="post">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <div class="mb-3">
+            <label class="form-label" for="diagnosis">Tashxis</label>
+            <textarea class="form-control" id="diagnosis" name="diagnosis" rows="4" required>{{ record.diagnosis or "" }}</textarea>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="prescriptions">Retseptlar</label>
+            <textarea class="form-control" id="prescriptions" name="prescriptions" rows="4">{{ record.prescriptions or "" }}</textarea>
+          </div>
+          <button class="btn btn-primary" type="submit">Saqlash</button>
+        </form>
+      </div>
+    </section>
+  {% elif mode == 'nurse' %}
+    <section class="card">
+      <div class="card-body">
+        <h2 class="h5">Ko'rsatkichlarni kiritish</h2>
+        <form method="post">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <div class="mb-3">
+            <label class="form-label" for="blood_pressure">Qon bosimi (masalan, 120/80)</label>
+            <input class="form-control" id="blood_pressure" name="blood_pressure"
+                   value="{{ record.vitals.get('blood_pressure', '') if record.vitals else '' }}">
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="temperature_c">Harorat (°C)</label>
+            <input class="form-control" id="temperature_c" name="temperature_c" type="number"
+                   min="25" max="45" step="0.1"
+                   value="{{ record.vitals.get('temperature_c', '') if record.vitals else '' }}">
+          </div>
+          <button class="btn btn-primary" type="submit">Ko'rsatkichlarni saqlash</button>
+        </form>
+      </div>
+    </section>
+  {% endif %}
+{% endif %}
+{% endblock %}
