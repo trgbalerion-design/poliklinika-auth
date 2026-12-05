@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-md-8 col-lg-6">
+    <h1 class="h3 mb-3">Ikki bosqichli tasdiqlash</h1>
+    {% if recovery_codes %}
+      <div class="alert alert-success">
+        <p>Bu zaxira kodlari faqat bir marta ko'rsatiladi. Ularni xavfsiz joyda saqlang.</p>
+        <ul class="mb-0">{% for code in recovery_codes %}<li><code>{{ code }}</code></li>{% endfor %}</ul>
+      </div>
+    {% else %}
+      <p>QR-kodni Google Authenticator yoki mos TOTP ilovasi bilan skanerlang.</p>
+      <img class="img-thumbnail mb-3" src="{{ qr_data_uri }}" alt="TOTP ulash uchun QR-kod" width="220" height="220">
+      <p>QR-kod ishlamasa, ushbu kalitni qo'lda kiriting: <code>{{ secret }}</code></p>
+      {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+      <form method="post">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <div class="mb-3">
+          <label class="form-label" for="code">Ilovadagi 6 xonali kod</label>
+          <input class="form-control" id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
+        </div>
+        <button class="btn btn-primary" type="submit">Tasdiqlash va yoqish</button>
+      </form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-md-6 col-lg-5">
+    <h1 class="h3 mb-3">Ikki bosqichli tasdiqlash</h1>
+    <p>Authenticator ilovasidagi 6 xonali kodni yoki bir martalik zaxira kodini kiriting.</p>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}
+        <div class="alert alert-{{ category }}" role="alert">{{ message }}</div>
+      {% endfor %}
+    {% endwith %}
+    <form method="post">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <div class="mb-3">
+        <label class="form-label" for="code">Tasdiqlash kodi</label>
+        <input class="form-control" id="code" name="code" autocomplete="one-time-code" required autofocus>
+      </div>
+      <button class="btn btn-primary" type="submit">Tasdiqlash</button>
+    </form>
+  </div>
+</div>
+{% endblock %}
