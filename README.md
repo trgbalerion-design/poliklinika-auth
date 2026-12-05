@@ -40,6 +40,9 @@ SQLAlchemy `create_all()` orqali yaratiladi. Ilova oldingi skeletdagi
 - TOTP sozlash `/2fa/setup` orqali; xeshlangan beshta zaxira kod bir marta
   ko'rsatiladi.
 - Parolni tiklash tokenlari 15 daqiqada tugaydi va bir marta ishlatiladi.
+- Google OAuth 2.0 / OIDC Authorization Code + PKCE `S256` oqimi, serverdagi
+  vaqtinchalik tranzaksiya, JWKS/RS256 tekshiruvi va email bo'yicha xavfsiz
+  akkaunt bog'lash mavjud.
 
 Hozircha email yuborish xizmati ulanmagan. Mahalliy sinov uchun `.env.example`
 `EXPOSE_RESET_LINKS=1` bilan keladi: tiklash havolasi sahifada va konsolda
@@ -52,3 +55,11 @@ belgilang; `FLASK_DEBUG=0` bo'lsin.
 Barcha forma POST so'rovlari CSRF tokeni bilan himoyalangan. Bu boshlang'ich
 auth qatlamiga email tasdiqlash, parolni tiklash email jo'natish, rate-limitni
 IP bo'yicha boshqarish va ma'muriy foydalanuvchi yaratish hali kiritilmagan.
+
+Google OAuth uchun Google Cloud Console'da OAuth Web client yarating, callback
+URI'ni aniq `GOOGLE_REDIRECT_URI` bilan bir xil qilib ruxsat eting va uchala
+`GOOGLE_*` qiymatni `.env` fayliga kiriting. `GOOGLE_CLIENT_SECRET` hech qachon
+brauzerga yuborilmaydi. Ulanish bosqichidagi `state`, `nonce` va PKCE verifier
+`oauth_transactions` jadvalida qisqa muddatga saqlanadi; callback'da state
+birinchi bo'lib tekshiriladi. Google orqali kirish ham akkauntda yoqilgan TOTP
+tasdiqlashini talab qiladi.

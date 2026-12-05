@@ -94,6 +94,19 @@ class PasswordResetToken(db.Model):
     user = db.relationship("User")
 
 
+class OAuthTransaction(db.Model):
+    __tablename__ = "oauth_transactions"
+
+    id = db.Column(db.Integer, primary_key=True)
+    browser_token_hash = db.Column(db.String(64), unique=True, nullable=False)
+    state = db.Column(db.String(128), unique=True, nullable=False)
+    nonce = db.Column(db.String(128), nullable=False)
+    code_verifier = db.Column(db.String(128), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    consumed_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+
 class MedicalRecord(db.Model):
     __tablename__ = "medical_records"
 

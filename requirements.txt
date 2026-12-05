@@ -4,3 +4,4 @@ python-dotenv>=1.0,<2.0
 argon2-cffi>=23.1,<26.0
 pyotp>=2.9,<3.0
 qrcode[pil]>=7.4,<9.0
+PyJWT[crypto]>=2.8,<3.0
