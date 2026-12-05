@@ -26,7 +26,8 @@ Ilova `http://127.0.0.1:5000` manzilida ishga tushadi. SQLite fayli
 
 `DATABASE_URL` orqali bazaning manzilini o'zgartirish mumkin. Jadvallar
 SQLAlchemy `create_all()` orqali yaratiladi. Ilova oldingi skeletdagi
-`sessions.last_activity_at` ustunini ham mavjud bazaga qo'shib migratsiya qiladi.
+`sessions.last_activity_at` va `medical_records.vitals` ustunlarini mavjud
+bazaga qo'shadi; avvalgi kartalar shifokor biriktirish jadvaliga ko'chiriladi.
 
 ## Auth funksiyalari
 
@@ -43,6 +44,9 @@ SQLAlchemy `create_all()` orqali yaratiladi. Ilova oldingi skeletdagi
 - Google OAuth 2.0 / OIDC Authorization Code + PKCE `S256` oqimi, serverdagi
   vaqtinchalik tranzaksiya, JWKS/RS256 tekshiruvi va email bo'yicha xavfsiz
   akkaunt bog'lash mavjud.
+- Bemor/shifokor/hamshira/registrator/admin uchun server-side RBAC, shifokor
+  biriktirilishini tekshiruvchi ABAC va 15 daqiqalik, faqat o'qish uchun
+  Break-glass ruxsati qo'llanadi.
 
 Hozircha email yuborish xizmati ulanmagan. Mahalliy sinov uchun `.env.example`
 `EXPOSE_RESET_LINKS=1` bilan keladi: tiklash havolasi sahifada va konsolda
@@ -63,3 +67,12 @@ brauzerga yuborilmaydi. Ulanish bosqichidagi `state`, `nonce` va PKCE verifier
 `oauth_transactions` jadvalida qisqa muddatga saqlanadi; callback'da state
 birinchi bo'lib tekshiriladi. Google orqali kirish ham akkauntda yoqilgan TOTP
 tasdiqlashini talab qiladi.
+
+Ilk administrator uchun avval oddiy foydalanuvchi hisobini yarating, so'ng
+ishonchli server muhitida `flask --app app grant-admin user@example.com`
+buyrug'ini bajaring. Admin o'z rolini veb-panel orqali o'zgartira olmaydi.
+Registrator bemorni shifokorga biriktirishi/yangi karta ochishi, hamshira
+vitals (qon bosimi, harorat) kiritishi, shifokor esa biriktirilgan kartadagi
+tashxis va retseptlarni tahrirlashi mumkin. Registrator tashxisni, hamshira
+tashxis/retseptni o'zgartira olmaydi; rad etilgan amallar va Break-glass
+sababi audit jurnaliga yoziladi.

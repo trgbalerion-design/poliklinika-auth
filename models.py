@@ -107,6 +107,49 @@ class OAuthTransaction(db.Model):
     consumed_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
 
+class PatientDoctorAssignment(db.Model):
+    __tablename__ = "patient_doctor_assignments"
+    __table_args__ = (
+        db.UniqueConstraint(
+            "patient_id", "doctor_id", name="uq_patient_doctor_assignment"
+        ),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    patient_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
+    )
+    doctor_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
+    )
+    assigned_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    assigned_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+
+    patient = db.relationship("User", foreign_keys=[patient_id])
+    doctor = db.relationship("User", foreign_keys=[doctor_id])
+    assigner = db.relationship("User", foreign_keys=[assigned_by])
+
+
+class BreakGlassGrant(db.Model):
+    __tablename__ = "break_glass_grants"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
+    )
+    medical_record_id = db.Column(
+        db.Integer, db.ForeignKey("medical_records.id"), nullable=False, index=True
+    )
+    reason = db.Column(db.Text, nullable=False)
+    ip_address = db.Column(db.String(45), nullable=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
+
+    user = db.relationship("User")
+    medical_record = db.relationship("MedicalRecord")
+
+
 class MedicalRecord(db.Model):
     __tablename__ = "medical_records"
 
@@ -117,8 +160,9 @@ class MedicalRecord(db.Model):
     doctor_id = db.Column(
         db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
     )
-    diagnosis = db.Column(db.Text, nullable=False)
+    diagnosis = db.Column(db.Text, nullable=True)
     prescriptions = db.Column(db.Text, nullable=True)
+    vitals = db.Column(db.JSON, nullable=True)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
 
     patient = db.relationship("User", foreign_keys=[patient_id])
