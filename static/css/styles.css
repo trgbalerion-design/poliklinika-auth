@@ -1,0 +1,204 @@
+:root {
+  --medical-blue: #2563eb;
+  --medical-cyan: #06b6d4;
+  --medical-teal: #14b8a6;
+  --medical-purple: #7c3aed;
+  --medical-ink: #16324f;
+  --medical-muted: #64748b;
+}
+
+body {
+  min-height: 100vh;
+  color: var(--medical-ink);
+  background:
+    radial-gradient(circle at 8% 12%, rgba(14, 165, 233, 0.15), transparent 22rem),
+    radial-gradient(circle at 92% 18%, rgba(20, 184, 166, 0.14), transparent 20rem),
+    linear-gradient(135deg, #f7fbff 0%, #eefaf8 100%);
+}
+
+.navbar {
+  border: 0;
+  background: linear-gradient(115deg, #1d4ed8 0%, #0891b2 58%, #14b8a6 100%) !important;
+  box-shadow: 0 8px 28px rgba(37, 99, 235, 0.18);
+}
+
+.navbar-brand {
+  font-weight: 800;
+  letter-spacing: 0.2px;
+}
+
+.navbar-brand::before {
+  content: "+";
+  display: inline-grid;
+  width: 34px;
+  height: 34px;
+  margin-right: 8px;
+  place-items: center;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3);
+  font-size: 22px;
+  line-height: 1;
+}
+
+.navbar .nav-link {
+  border-radius: 8px;
+  transition: background 160ms ease, transform 160ms ease;
+}
+
+.navbar .nav-link:hover {
+  background: rgba(255, 255, 255, 0.12);
+  transform: translateY(-1px);
+}
+
+main.container {
+  max-width: 1160px;
+  padding-top: 2.5rem !important;
+  padding-bottom: 3.5rem !important;
+}
+
+.card {
+  border: 1px solid rgba(37, 99, 235, 0.09);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 14px 38px rgba(40, 97, 128, 0.11);
+  overflow: hidden;
+}
+
+.card-body {
+  padding: 1.5rem;
+}
+
+.list-group {
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(40, 97, 128, 0.08);
+}
+
+.list-group-item {
+  border-color: rgba(37, 99, 235, 0.09);
+  background: rgba(255, 255, 255, 0.94);
+}
+
+.form-control,
+.form-select {
+  min-height: 46px;
+  border: 1px solid #d7e3ee;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.95);
+}
+
+.form-control:focus,
+.form-select:focus {
+  border-color: var(--medical-cyan);
+  box-shadow: 0 0 0 0.22rem rgba(6, 182, 212, 0.14);
+}
+
+.btn {
+  border-radius: 10px;
+  font-weight: 650;
+  transition: transform 150ms ease, box-shadow 150ms ease;
+}
+
+.btn:hover {
+  transform: translateY(-1px);
+}
+
+.btn-primary {
+  border: 0;
+  background: linear-gradient(135deg, var(--medical-blue), var(--medical-cyan));
+  box-shadow: 0 8px 18px rgba(37, 99, 235, 0.22);
+}
+
+.btn-success {
+  border: 0;
+  background: linear-gradient(135deg, #059669, #14b8a6);
+  box-shadow: 0 8px 18px rgba(16, 185, 129, 0.18);
+}
+
+.btn-outline-primary {
+  color: var(--medical-blue);
+  border-color: #b9cff5;
+  background: rgba(255, 255, 255, 0.75);
+}
+
+.btn-outline-primary:hover {
+  border-color: var(--medical-blue);
+  background: var(--medical-blue);
+}
+
+.alert {
+  border: 0;
+  border-radius: 12px;
+}
+
+.alert-success {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.alert-danger {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.alert-warning {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.alert-info {
+  background: #cffafe;
+  color: #155e75;
+}
+
+.table {
+  border-collapse: separate;
+  border-spacing: 0;
+  background: rgba(255, 255, 255, 0.92);
+}
+
+.table-responsive {
+  border: 1px solid rgba(37, 99, 235, 0.08);
+  border-radius: 14px;
+  box-shadow: 0 10px 28px rgba(40, 97, 128, 0.08);
+  background: #fff;
+}
+
+.table thead th {
+  border-bottom: 0;
+  background: #edf7ff;
+  color: #315778;
+}
+
+.auth-card {
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: 22px;
+  padding: 2.1rem;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 22px 55px rgba(37, 99, 235, 0.15);
+  backdrop-filter: blur(8px);
+}
+
+.auth-card h1 {
+  color: #18548a;
+  font-weight: 800;
+}
+
+.role-section {
+  border: 1px solid rgba(37, 99, 235, 0.08);
+  border-radius: 18px;
+  padding: 1.25rem;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 10px 30px rgba(40, 97, 128, 0.07);
+}
+
+.role-section h2 {
+  color: #1d5f91;
+  font-weight: 750;
+}
+
+#role-patient { border-top: 4px solid #3b82f6; }
+#role-doctor { border-top: 4px solid #14b8a6; }
+#role-nurse { border-top: 4px solid #ec4899; }
+#role-registrator { border-top: 4px solid #8b5cf6; }

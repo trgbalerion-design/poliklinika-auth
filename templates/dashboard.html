@@ -23,7 +23,7 @@
 </section>
 
 {% if 'bemor' in roles %}
-  <section class="mb-5" id="role-patient">
+  <section class="role-section mb-5" id="role-patient">
     <h2 class="h5">Mening tibbiy kartalarim</h2>
     {% if patient_records %}
       <ul class="list-group">
@@ -41,7 +41,7 @@
 {% endif %}
 
 {% if 'shifokor' in roles %}
-  <section class="mb-5" id="role-doctor">
+  <section class="role-section mb-5" id="role-doctor">
     <h2 class="h5">Menga biriktirilgan bemorlar</h2>
     {% if assigned_patients %}
       <ul class="list-group mb-3">
@@ -69,7 +69,7 @@
 {% endif %}
 
 {% if 'hamshira' in roles %}
-  <section class="mb-5" id="role-nurse">
+  <section class="role-section mb-5" id="role-nurse">
     <h2 class="h5">Ko'rsatkichlar kiritish</h2>
     {% if nurse_records %}
       <ul class="list-group">
@@ -87,7 +87,7 @@
 {% endif %}
 
 {% if 'registrator' in roles %}
-  <section class="mb-5" id="role-registrator">
+  <section class="role-section mb-5" id="role-registrator">
     <h2 class="h5">Bemorni shifokorga biriktirish</h2>
     <form method="post" action="{{ url_for('rbac.assign_patient') }}" class="row g-2 mb-4">
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
