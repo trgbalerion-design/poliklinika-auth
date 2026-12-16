@@ -43,16 +43,39 @@ def _csrf_token(response):
 
 
 def _login(client, email, password=DEMO_PASSWORD, query_string=None):
+    with test_app.app_context():
+        user = db.session.execute(
+            db.select(User).where(User.email == email.casefold())
+        ).scalar_one()
+        if not user.phone_number:
+            user.phone_number = "+15555550123"
+        user.phone_verified_at = datetime.now(timezone.utc)
+        db.session.commit()
+
     page = client.get("/login", query_string=query_string)
-    return client.post(
-        "/login",
-        query_string=query_string,
-        data={
-            "_csrf_token": _csrf_token(page),
-            "email": email,
-            "password": password,
-        },
-    )
+    sent_messages = []
+    with patch.object(
+        auth_module,
+        "_send_sms",
+        side_effect=lambda phone_number, message: sent_messages.append(message),
+    ):
+        response = client.post(
+            "/login",
+            query_string=query_string,
+            data={
+                "_csrf_token": _csrf_token(page),
+                "email": email,
+                "password": password,
+            },
+        )
+        if response.status_code == 302 and sent_messages:
+            verify_page = client.get(response.location)
+            code = re.search(r"(\d{6})", sent_messages[-1]).group(1)
+            response = client.post(
+                response.location,
+                data={"_csrf_token": _csrf_token(verify_page), "code": code},
+            )
+    return response
 
 
 def _new_client():
@@ -146,6 +169,7 @@ def _test_t4_mass_assignment():
             "_csrf_token": _csrf_token(page),
             "email": email,
             "password": DEMO_PASSWORD,
+            "phone_number": "+15555550123",
             "role": "admin",
         },
     )

@@ -20,21 +20,39 @@ load_dotenv()
 INITIAL_ROLES = ("bemor", "shifokor", "hamshira", "registrator", "admin")
 
 
+def _normalize_database_url(database_url):
+    if database_url.startswith("postgres://"):
+        return "postgresql+psycopg://" + database_url[len("postgres://") :]
+    if database_url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + database_url[len("postgresql://") :]
+    return database_url
+
+
 def create_app(test_config=None):
     app = Flask(__name__)
     secret_key = os.getenv("SECRET_KEY")
+    database_url = _normalize_database_url(
+        os.getenv("DATABASE_URL", "sqlite:///poliklinika.db")
+    )
     app.config.from_mapping(
         SECRET_KEY=secret_key or secrets.token_hex(32),
-        SQLALCHEMY_DATABASE_URI=os.getenv("DATABASE_URL", "sqlite:///poliklinika.db"),
+        SQLALCHEMY_DATABASE_URI=database_url,
         SQLALCHEMY_TRACK_MODIFICATIONS=False,
         DEBUG=os.getenv("FLASK_DEBUG") == "1",
         GOOGLE_CLIENT_ID=os.getenv("GOOGLE_CLIENT_ID"),
         GOOGLE_CLIENT_SECRET=os.getenv("GOOGLE_CLIENT_SECRET"),
         GOOGLE_REDIRECT_URI=os.getenv("GOOGLE_REDIRECT_URI"),
+        TWILIO_ACCOUNT_SID=os.getenv("TWILIO_ACCOUNT_SID"),
+        TWILIO_AUTH_TOKEN=os.getenv("TWILIO_AUTH_TOKEN"),
+        TWILIO_FROM_NUMBER=os.getenv("TWILIO_FROM_NUMBER"),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.getenv("SESSION_COOKIE_SECURE") == "1",
         EXPOSE_RESET_LINKS=os.getenv("EXPOSE_RESET_LINKS") == "1",
+        DEMO_LOGIN_ENABLED=(
+            os.getenv("DEMO_LOGIN_ENABLED") == "1"
+            or os.getenv("FLASK_DEBUG") == "1"
+        ),
     )
     if test_config:
         app.config.update(test_config)
@@ -44,7 +62,8 @@ def create_app(test_config=None):
             "Set a stable secret in .env."
         )
 
-    os.makedirs(app.instance_path, exist_ok=True)
+    if database_url.startswith("sqlite:"):
+        os.makedirs(app.instance_path, exist_ok=True)
     db.init_app(app)
 
     from auth import register_auth
@@ -115,6 +134,16 @@ def create_app(test_config=None):
         if "display_name" not in user_columns:
             db.session.execute(
                 text("ALTER TABLE users ADD COLUMN display_name VARCHAR(120)")
+            )
+            db.session.commit()
+        if "phone_number" not in user_columns:
+            db.session.execute(
+                text("ALTER TABLE users ADD COLUMN phone_number VARCHAR(16)")
+            )
+            db.session.commit()
+        if "phone_verified_at" not in user_columns:
+            db.session.execute(
+                text("ALTER TABLE users ADD COLUMN phone_verified_at DATETIME")
             )
             db.session.commit()
         existing_record_assignments = db.session.execute(

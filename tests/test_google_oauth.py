@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import re
 import unittest
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
@@ -114,6 +115,36 @@ class GoogleOAuthTests(unittest.TestCase):
 
         return response
 
+    def _finish_sms_login(self, client, response):
+        phone_page = client.get(response.location)
+        token = re.search(
+            r'name="_csrf_token" value="([^"]+)"',
+            phone_page.get_data(as_text=True),
+        ).group(1)
+        sent_messages = []
+        with patch.object(
+            auth_module,
+            "_send_sms",
+            side_effect=lambda phone_number, message: sent_messages.append(message),
+        ):
+            challenge_response = client.post(
+                response.location,
+                data={
+                    "_csrf_token": token,
+                    "phone_number": "+15555550123",
+                },
+            )
+            verify_page = client.get(challenge_response.location)
+            csrf = re.search(
+                r'name="_csrf_token" value="([^"]+)"',
+                verify_page.get_data(as_text=True),
+            ).group(1)
+            code = re.search(r"(\d{6})", sent_messages[-1]).group(1)
+            return client.post(
+                challenge_response.location,
+                data={"_csrf_token": csrf, "code": code},
+            )
+
     def test_state_mismatch_is_rejected_and_audited_before_exchange(self):
         client = self.app.test_client()
         self._begin_flow(client)
@@ -147,6 +178,7 @@ class GoogleOAuthTests(unittest.TestCase):
                 "/auth/google/callback",
                 query_string={"state": state, "code": "authorization-code"},
             )
+        response = self._finish_sms_login(self.client, response)
         self.assertEqual(response.status_code, 302)
         self.assertIn("HttpOnly", response.headers.get("Set-Cookie", ""))
         with self.app.app_context():
@@ -181,6 +213,7 @@ class GoogleOAuthTests(unittest.TestCase):
                 "/auth/google/callback",
                 query_string={"state": state, "code": "authorization-code"},
             )
+        response = self._finish_sms_login(self.client, response)
         self.assertEqual(response.status_code, 302)
         with self.app.app_context():
             user = db.session.get(User, user_id)
@@ -193,6 +226,53 @@ class GoogleOAuthTests(unittest.TestCase):
                 ),
                 1,
             )
+
+    def test_logged_in_user_can_link_google_account(self):
+        with self.app.app_context():
+            patient_role = db.session.execute(
+                    db.select(Role).where(Role.name == "bemor")
+            ).scalar_one()
+            user = User(
+                    email="linked-user@example.com",
+                    password_hash="local-hash",
+            )
+            user.roles.append(patient_role)
+            db.session.add(user)
+            db.session.flush()
+            raw_token = "google-link-session-token"
+            db.session.add(
+                    UserSession(
+                        user_id=user.id,
+                        session_token_hash=hashlib.sha256(
+                            raw_token.encode("utf-8")
+                        ).hexdigest(),
+                        created_at=datetime.now(timezone.utc),
+                        last_activity_at=datetime.now(timezone.utc),
+                        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+                    )
+            )
+            db.session.commit()
+            user_id = user.id
+
+        client = self.app.test_client()
+        client.set_cookie("poliklinika_session", raw_token)
+        state, nonce, verifier = self._begin_flow(client)
+        token = self._id_token(nonce, "linked-user@example.com", "new-google-sub")
+        with patch.object(
+            auth_module,
+            "_google_json_request",
+            side_effect=self._google_response(token, verifier),
+        ):
+            response = client.get(
+                    "/auth/google/callback",
+                    query_string={"state": state, "code": "authorization-code"},
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/dashboard", response.headers["Location"])
+        with self.app.app_context():
+            user = db.session.get(User, user_id)
+            self.assertEqual(user.google_sub, "new-google-sub")
 
     def test_invalid_claims_and_signature_are_rejected(self):
         with self.app.app_context(), patch.object(

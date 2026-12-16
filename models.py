@@ -24,6 +24,8 @@ class User(db.Model):
     display_name = db.Column(db.String(120), nullable=True)
     password_hash = db.Column(db.String(255), nullable=True)
     google_sub = db.Column(db.String(255), unique=True, nullable=True)
+    phone_number = db.Column(db.String(16), nullable=True)
+    phone_verified_at = db.Column(db.DateTime(timezone=True), nullable=True)
     totp_secret = db.Column(db.String(64), nullable=True)
     is_2fa_enabled = db.Column(db.Boolean, nullable=False, default=False)
     failed_attempts = db.Column(db.Integer, nullable=False, default=0)
@@ -106,6 +108,21 @@ class OAuthTransaction(db.Model):
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
     expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
     consumed_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+
+class SmsChallenge(db.Model):
+    __tablename__ = "sms_challenges"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
+    )
+    phone_number = db.Column(db.String(16), nullable=False)
+    code_hash = db.Column(db.String(64), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    consumed_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
 
 
 class PatientDoctorAssignment(db.Model):

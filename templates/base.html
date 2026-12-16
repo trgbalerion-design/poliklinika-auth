@@ -18,6 +18,9 @@
           {% if current_user %}
             <a class="nav-link text-white" href="{{ url_for('rbac.dashboard') }}">Boshqaruv</a>
             <a class="nav-link text-white" href="{{ url_for('auth.setup_2fa') }}">2FA</a>
+            {% if not current_user.google_sub %}
+              <a class="nav-link text-white" href="{{ url_for('auth.google_login') }}">Google'ni ulash</a>
+            {% endif %}
             {% if current_user.roles|map(attribute='name')|select('equalto', 'admin')|list %}
               <a class="nav-link text-white" href="{{ url_for('rbac.admin_panel') }}">Admin</a>
             {% endif %}

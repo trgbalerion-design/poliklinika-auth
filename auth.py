@@ -1,13 +1,16 @@
 import base64
 import hashlib
+import hmac
 import io
 import json
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from http.client import HTTPException
 from urllib.parse import urlencode
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 import jwt
 import pyotp
@@ -35,6 +38,7 @@ from models import (
     OAuthTransaction,
     PasswordResetToken,
     Role,
+    SmsChallenge,
     User,
     UserSession,
     db,
@@ -49,6 +53,9 @@ AUTH_COOKIE_NAME = "poliklinika_session"
 SESSION_IDLE_TIMEOUT = timedelta(minutes=30)
 SESSION_ABSOLUTE_TIMEOUT = timedelta(hours=8)
 RESET_TOKEN_LIFETIME = timedelta(minutes=15)
+SMS_CODE_LIFETIME = timedelta(minutes=10)
+SMS_CODE_SEND_COOLDOWN = timedelta(minutes=1)
+MAX_SMS_CODE_ATTEMPTS = 5
 LOCKOUT_DURATION = timedelta(minutes=5)
 MAX_FAILED_ATTEMPTS = 5
 GOOGLE_AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -59,6 +66,10 @@ GOOGLE_FLOW_LIFETIME = timedelta(minutes=10)
 
 
 class GoogleOAuthError(Exception):
+    pass
+
+
+class SmsDeliveryError(Exception):
     pass
 
 
@@ -114,6 +125,155 @@ def _normalize_email(value):
 
 def _token_hash(token):
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _normalize_phone_number(value):
+    phone_number = re.sub(r"[\s()-]", "", (value or "").strip())
+    return phone_number if re.fullmatch(r"\+[1-9]\d{7,14}", phone_number) else None
+
+
+def _sms_code_hash(challenge_id, code):
+    message = "{}:{}".format(challenge_id, code).encode("ascii")
+    key = current_app.config["SECRET_KEY"].encode("utf-8")
+    return hmac.new(key, message, hashlib.sha256).hexdigest()
+
+
+def _pending_2fa_expired():
+    expires_at = session.get("pending_2fa_expires_at")
+    return not isinstance(expires_at, int) or expires_at <= int(
+        utc_now().timestamp()
+    )
+
+
+def _clear_pending_2fa():
+    session.pop("pending_2fa_user_id", None)
+    session.pop("pending_2fa_challenge_id", None)
+    session.pop("pending_2fa_expires_at", None)
+    session.pop("pending_2fa_sms_failed", None)
+    session.pop("pending_2fa_sms_configuration_missing", None)
+
+
+def _send_sms(phone_number, body):
+    account_sid = current_app.config.get("TWILIO_ACCOUNT_SID")
+    auth_token = current_app.config.get("TWILIO_AUTH_TOKEN")
+    from_number = current_app.config.get("TWILIO_FROM_NUMBER")
+    if not account_sid or not auth_token or not from_number:
+        raise SmsDeliveryError("twilio_not_configured")
+
+    url = "https://api.twilio.com/2010-04-01/Accounts/{}/Messages.json".format(
+        account_sid
+    )
+    request_data = urlencode(
+        {"To": phone_number, "From": from_number, "Body": body}
+    ).encode("utf-8")
+    credentials = base64.b64encode(
+        "{}:{}".format(account_sid, auth_token).encode("utf-8")
+    ).decode("ascii")
+    sms_request = Request(
+        url,
+        data=request_data,
+        headers={
+            "Authorization": "Basic " + credentials,
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(sms_request, timeout=10) as response:
+            if not 200 <= response.status < 300:
+                raise SmsDeliveryError("twilio_http_{}".format(response.status))
+            response.read(1_048_577)
+    except (HTTPError, URLError, TimeoutError, OSError) as error:
+        raise SmsDeliveryError("twilio_request_failed") from error
+
+
+def _issue_sms_code(user):
+    now = utc_now()
+    recent_challenge = db.session.execute(
+        db.select(SmsChallenge)
+        .where(
+            SmsChallenge.user_id == user.id,
+            SmsChallenge.phone_number == user.phone_number,
+            SmsChallenge.consumed_at.is_(None),
+            SmsChallenge.created_at > now - SMS_CODE_SEND_COOLDOWN,
+        )
+        .order_by(SmsChallenge.created_at.desc())
+    ).scalars().first()
+    if recent_challenge:
+        session["pending_2fa_challenge_id"] = recent_challenge.id
+        session["pending_2fa_expires_at"] = int(
+            (now + SMS_CODE_LIFETIME).timestamp()
+        )
+        session.pop("pending_2fa_sms_failed", None)
+        session.pop("pending_2fa_sms_configuration_missing", None)
+        return True
+
+    db.session.query(SmsChallenge).filter(
+        SmsChallenge.user_id == user.id,
+        SmsChallenge.consumed_at.is_(None),
+    ).update({"consumed_at": now})
+    code = "{:06d}".format(secrets.randbelow(1_000_000))
+    challenge = SmsChallenge(
+        user_id=user.id,
+        phone_number=user.phone_number,
+        code_hash="",
+        created_at=now,
+        expires_at=now + SMS_CODE_LIFETIME,
+    )
+    db.session.add(challenge)
+    db.session.flush()
+    challenge.code_hash = _sms_code_hash(challenge.id, code)
+    db.session.commit()
+
+    session["pending_2fa_challenge_id"] = challenge.id
+    session["pending_2fa_expires_at"] = int(
+        _utc(challenge.expires_at).timestamp()
+    )
+    try:
+        _send_sms(
+            user.phone_number,
+            "Poliklinika kirish kodingiz: {}. Kod 10 daqiqada eskiradi.".format(
+                code
+            ),
+        )
+    except SmsDeliveryError as error:
+        challenge.consumed_at = utc_now()
+        _audit(
+            "sms_otp_delivery_failed",
+            "failed",
+            user=user,
+            details=str(error),
+        )
+        db.session.commit()
+        current_app.logger.error("SMS OTP delivery failed: %s", error)
+        session["pending_2fa_sms_failed"] = True
+        session["pending_2fa_sms_configuration_missing"] = (
+            str(error) == "twilio_not_configured"
+        )
+        return False
+
+    session.pop("pending_2fa_sms_failed", None)
+    session.pop("pending_2fa_sms_configuration_missing", None)
+    _audit("sms_otp_sent", "success", user=user)
+    db.session.commit()
+    return True
+
+
+def _begin_two_factor(user):
+    session["pending_2fa_user_id"] = user.id
+    session["pending_2fa_expires_at"] = int(
+        (utc_now() + SMS_CODE_LIFETIME).timestamp()
+    )
+    if not user.phone_number:
+        return redirect(url_for("auth.setup_2fa_phone"))
+    if not _issue_sms_code(user):
+        flash(
+            "SMS yuborilmadi. Authenticator/zaxira kodidan foydalaning yoki "
+            "keyinroq qayta urinib ko'ring.",
+            "warning",
+        )
+    return redirect(url_for("auth.verify_2fa"))
 
 
 def _utc(value):
@@ -384,6 +544,11 @@ def google_login():
         db.session.commit()
         return "Google OAuth is not configured.", 503
 
+    if g.get("current_user") is not None:
+        session["pending_google_link_user_id"] = g.current_user.id
+    else:
+        session.pop("pending_google_link_user_id", None)
+
     now = utc_now()
     browser_token = secrets.token_urlsafe(32)
     browser_token_hash = _token_hash(browser_token)
@@ -499,7 +664,6 @@ def google_callback():
     try:
         id_token = _exchange_google_code(code, transaction.code_verifier)
         claims = _verify_google_id_token(id_token, transaction.nonce)
-        user = _google_user_for_identity(claims)
     except GoogleOAuthError as error:
         _audit(
             "google_oauth_failed",
@@ -509,16 +673,49 @@ def google_callback():
         db.session.commit()
         return "Google authentication failed.", 401
 
+    link_user_id = session.pop("pending_google_link_user_id", None)
+    if link_user_id:
+        link_user = db.session.get(User, link_user_id)
+        google_sub_owner = db.session.execute(
+            db.select(User).where(User.google_sub == claims["sub"])
+        ).scalar_one_or_none()
+        if link_user is None:
+            _audit("google_account_link_rejected", "failed")
+            db.session.commit()
+            return "Unable to link Google account.", 400
+        if google_sub_owner and google_sub_owner.id != link_user.id:
+            _audit(
+                "google_account_link_rejected",
+                "failed",
+                user=link_user,
+                details="google_sub_already_linked",
+            )
+            db.session.commit()
+            flash("Bu Google akkaunti boshqa hisobga bog‘langan.", "danger")
+            return redirect(url_for("rbac.dashboard"))
+
+        link_user.google_sub = claims["sub"]
+        if not link_user.display_name:
+            link_user.display_name = claims.get("name")
+        _audit(
+            "google_account_linked",
+            "success",
+            user=link_user,
+            details="source=google_oauth",
+        )
+        db.session.commit()
+        flash("Google akkaunti hisobingizga bog‘landi.", "success")
+        return redirect(url_for("rbac.dashboard"))
+
+    user = _google_user_for_identity(claims)
+
     if user.locked_until and _utc(user.locked_until) > utc_now():
         _audit("google_login_blocked", "locked", user=user)
         db.session.commit()
         return "Account is temporarily locked.", 403
-    if user.is_2fa_enabled and user.totp_secret:
-        session["pending_2fa_user_id"] = user.id
-        _audit("google_login_pending_2fa", "success", user=user)
-        db.session.commit()
-        return redirect(url_for("auth.verify_2fa"))
-    return _login_response(user)
+    _audit("google_login_pending_2fa", "success", user=user)
+    db.session.commit()
+    return _begin_two_factor(user)
 
 
 @auth.route("/register", methods=["GET", "POST"])
@@ -526,9 +723,12 @@ def register():
     if request.method == "POST":
         email = _normalize_email(request.form.get("email"))
         password = request.form.get("password", "")
+        phone_number = _normalize_phone_number(request.form.get("phone_number"))
         error = _password_error(password)
         if not email:
             error = "To'g'ri email manzilini kiriting."
+        elif not phone_number:
+            error = "Telefon raqamini xalqaro formatda kiriting, masalan +998901234567."
         if error:
             return render_template("register.html", error=error), 400
         if db.session.execute(
@@ -542,7 +742,11 @@ def register():
         patient_role = db.session.execute(
             db.select(Role).where(Role.name == "bemor")
         ).scalar_one()
-        user = User(email=email, password_hash=password_hasher.hash(password))
+        user = User(
+            email=email,
+            password_hash=password_hasher.hash(password),
+            phone_number=phone_number,
+        )
         user.roles.append(patient_role)
         db.session.add(user)
         db.session.flush()
@@ -584,32 +788,89 @@ def login():
             )
             return render_template("login.html"), 401
 
-        if user.is_2fa_enabled and user.totp_secret:
-            session["pending_2fa_user_id"] = user.id
-            return redirect(url_for("auth.verify_2fa"))
-        return _login_response(user)
+        return _begin_two_factor(user)
     return render_template("login.html")
+
+
+@auth.route("/2fa/phone", methods=["GET", "POST"])
+def setup_2fa_phone():
+    user_id = session.get("pending_2fa_user_id")
+    user = db.session.get(User, user_id) if user_id else None
+    if user is None or _pending_2fa_expired():
+        _clear_pending_2fa()
+        flash("Avval tizimga kirishni boshlang.", "warning")
+        return redirect(url_for("auth.login"))
+    if user.phone_verified_at:
+        return _begin_two_factor(user)
+
+    error = None
+    if request.method == "POST":
+        phone_number = _normalize_phone_number(request.form.get("phone_number"))
+        if not phone_number:
+            error = "Telefon raqamini xalqaro formatda kiriting, masalan +998901234567."
+        else:
+            user.phone_number = phone_number
+            db.session.commit()
+            if not _issue_sms_code(user):
+                flash(
+                    "SMS yuborilmadi. Authenticator/zaxira kodidan foydalaning "
+                    "yoki keyinroq qayta urinib ko'ring.",
+                    "warning",
+                )
+            return redirect(url_for("auth.verify_2fa"))
+    return render_template(
+        "2fa_phone.html",
+        phone_number=user.phone_number or "",
+        error=error,
+    )
 
 
 @auth.route("/2fa/verify", methods=["GET", "POST"])
 def verify_2fa():
     user_id = session.get("pending_2fa_user_id")
     user = db.session.get(User, user_id) if user_id else None
-    if user is None:
-        session.pop("pending_2fa_user_id", None)
+    if user is None or _pending_2fa_expired():
+        _clear_pending_2fa()
         flash("Avval tizimga kirishni boshlang.", "warning")
         return redirect(url_for("auth.login"))
 
+    challenge_id = session.get("pending_2fa_challenge_id")
+    challenge = (
+        db.session.get(SmsChallenge, challenge_id) if challenge_id else None
+    )
+    if (
+        challenge is not None
+        and (
+            challenge.user_id != user.id
+            or challenge.consumed_at is not None
+        )
+    ):
+        challenge = None
+
     if request.method == "POST":
         code = request.form.get("code", "").strip()
-        valid = bool(
-            user.totp_secret
+        now = utc_now()
+        sms_valid = bool(
+            challenge
+            and challenge.attempts < MAX_SMS_CODE_ATTEMPTS
+            and _utc(challenge.expires_at) > now
+            and challenge.phone_number == user.phone_number
+            and len(code) == 6
+            and code.isdigit()
+            and secrets.compare_digest(
+                challenge.code_hash,
+                _sms_code_hash(challenge.id, code),
+            )
+        )
+        totp_valid = bool(
+            user.is_2fa_enabled
+            and user.totp_secret
             and code.isdigit()
             and len(code) == 6
             and pyotp.TOTP(user.totp_secret).verify(code, valid_window=1)
         )
         used_backup_code = None
-        if not valid:
+        if not sms_valid and not totp_valid:
             normalized_code = code.replace(" ", "").upper()
             if normalized_code:
                 used_backup_code = db.session.execute(
@@ -619,17 +880,49 @@ def verify_2fa():
                         BackupCode.used_at.is_(None),
                     )
                 ).scalar_one_or_none()
-                valid = used_backup_code is not None
+        valid = sms_valid or totp_valid or used_backup_code is not None
         if not valid:
+            if (
+                challenge
+                and challenge.attempts < MAX_SMS_CODE_ATTEMPTS
+                and _utc(challenge.expires_at) > now
+            ):
+                challenge.attempts += 1
             _record_failure(user, action="two_factor_failed")
             flash("Kod noto'g'ri yoki muddati o'tgan.", "danger")
-            return render_template("2fa_verify.html"), 401
+            return render_template(
+                "2fa_verify.html",
+                phone_number=user.phone_number,
+                sms_failed=session.get("pending_2fa_sms_failed", False),
+                twilio_not_configured=session.get(
+                    "pending_2fa_sms_configuration_missing", False
+                ),
+                totp_available=user.is_2fa_enabled,
+                sms_expired=bool(
+                    challenge and _utc(challenge.expires_at) <= now
+                ),
+            ), 401
 
         if used_backup_code:
             used_backup_code.used_at = utc_now()
-        session.pop("pending_2fa_user_id", None)
+        if challenge:
+            challenge.consumed_at = now
+        if sms_valid and not user.phone_verified_at:
+            user.phone_verified_at = now
+        _clear_pending_2fa()
         return _login_response(user)
-    return render_template("2fa_verify.html")
+    return render_template(
+        "2fa_verify.html",
+        phone_number=user.phone_number,
+        sms_failed=session.get("pending_2fa_sms_failed", False),
+        twilio_not_configured=session.get(
+            "pending_2fa_sms_configuration_missing", False
+        ),
+        totp_available=user.is_2fa_enabled,
+        sms_expired=bool(
+            challenge and _utc(challenge.expires_at) <= utc_now()
+        ),
+    )
 
 
 @auth.route("/2fa/setup", methods=["GET", "POST"])
@@ -638,7 +931,7 @@ def setup_2fa():
     user = g.current_user
     if user.is_2fa_enabled:
         flash("Ikki bosqichli tasdiqlash allaqachon yoqilgan.", "info")
-        return redirect(url_for("index"))
+        return redirect(url_for("rbac.dashboard"))
     if not user.totp_secret:
         user.totp_secret = pyotp.random_base32()
         db.session.commit()

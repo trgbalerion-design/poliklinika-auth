@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-md-6 col-lg-5">
+    <h1 class="h3 mb-3">Telefon raqamini tasdiqlash</h1>
+    <p>Kirishni yakunlash uchun SMS kod yuboriladigan telefon raqamingizni kiriting.</p>
+    {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+    <form method="post">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <div class="mb-3">
+        <label class="form-label" for="phone_number">Telefon raqami</label>
+        <input class="form-control" id="phone_number" name="phone_number" type="tel" value="{{ phone_number }}" placeholder="+998901234567" autocomplete="tel" required>
+        <div class="form-text">Xalqaro formatdan foydalaning, masalan +998901234567.</div>
+      </div>
+      <button class="btn btn-primary" type="submit">SMS kod yuborish</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

@@ -2,8 +2,28 @@
 {% block content %}
 <h1 class="h3 mb-4">Boshqaruv paneli</h1>
 
+<section class="mb-4" aria-label="Sizga tegishli rollar">
+  <div class="d-flex flex-wrap gap-2">
+    {% if 'bemor' in roles %}
+      <a class="btn btn-outline-primary" href="#role-patient">Bemor paneli</a>
+    {% endif %}
+    {% if 'shifokor' in roles %}
+      <a class="btn btn-outline-primary" href="#role-doctor">Shifokor paneli</a>
+    {% endif %}
+    {% if 'hamshira' in roles %}
+      <a class="btn btn-outline-primary" href="#role-nurse">Hamshira paneli</a>
+    {% endif %}
+    {% if 'registrator' in roles %}
+      <a class="btn btn-outline-primary" href="#role-registrator">Registrator paneli</a>
+    {% endif %}
+    {% if 'admin' in roles %}
+      <a class="btn btn-outline-primary" href="{{ url_for('rbac.admin_panel') }}">Admin paneli</a>
+    {% endif %}
+  </div>
+</section>
+
 {% if 'bemor' in roles %}
-  <section class="mb-5">
+  <section class="mb-5" id="role-patient">
     <h2 class="h5">Mening tibbiy kartalarim</h2>
     {% if patient_records %}
       <ul class="list-group">
@@ -21,7 +41,7 @@
 {% endif %}
 
 {% if 'shifokor' in roles %}
-  <section class="mb-5">
+  <section class="mb-5" id="role-doctor">
     <h2 class="h5">Menga biriktirilgan bemorlar</h2>
     {% if assigned_patients %}
       <ul class="list-group mb-3">
@@ -49,7 +69,7 @@
 {% endif %}
 
 {% if 'hamshira' in roles %}
-  <section class="mb-5">
+  <section class="mb-5" id="role-nurse">
     <h2 class="h5">Ko'rsatkichlar kiritish</h2>
     {% if nurse_records %}
       <ul class="list-group">
@@ -67,7 +87,7 @@
 {% endif %}
 
 {% if 'registrator' in roles %}
-  <section class="mb-5">
+  <section class="mb-5" id="role-registrator">
     <h2 class="h5">Bemorni shifokorga biriktirish</h2>
     <form method="post" action="{{ url_for('rbac.assign_patient') }}" class="row g-2 mb-4">
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">

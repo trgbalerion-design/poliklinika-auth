@@ -24,6 +24,44 @@
     <a class="btn btn-outline-danger w-100" href="{{ url_for('auth.google_login') }}">
       Google orqali kirish
     </a>
+    {% if config.DEMO_LOGIN_ENABLED %}
+      <div class="mt-4">
+        <h2 class="h6 mb-3">Demo rollar bilan kirish</h2>
+        <div class="d-grid gap-2">
+          <form method="post">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="email" value="admin@poliklinika.uz">
+            <input type="hidden" name="password" value="Poliklinika2026!">
+            <button class="btn btn-outline-dark w-100" type="submit">Administrator</button>
+          </form>
+          <form method="post">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="email" value="aliyev@poliklinika.uz">
+            <input type="hidden" name="password" value="Poliklinika2026!">
+            <button class="btn btn-outline-dark w-100" type="submit">Shifokor</button>
+          </form>
+          <form method="post">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="email" value="hamshira@poliklinika.uz">
+            <input type="hidden" name="password" value="Poliklinika2026!">
+            <button class="btn btn-outline-dark w-100" type="submit">Hamshira</button>
+          </form>
+          <form method="post">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="email" value="registrator@poliklinika.uz">
+            <input type="hidden" name="password" value="Poliklinika2026!">
+            <button class="btn btn-outline-dark w-100" type="submit">Registrator</button>
+          </form>
+          <form method="post">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="email" value="bemor1@poliklinika.uz">
+            <input type="hidden" name="password" value="Poliklinika2026!">
+            <button class="btn btn-outline-dark w-100" type="submit">Bemor</button>
+          </form>
+        </div>
+        <p class="small text-body-secondary mt-2 mb-0">Demo tugmalari faqat demo/debug rejimida ko'rinadi.</p>
+      </div>
+    {% endif %}
     <p class="mt-3"><a href="{{ url_for('auth.forgot_password') }}">Parolni unutdingizmi?</a></p>
     <p>Hisobingiz yo'qmi? <a href="{{ url_for('auth.register') }}">Ro'yxatdan o'tish</a></p>
   </div>
