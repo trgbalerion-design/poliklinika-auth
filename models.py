@@ -110,14 +110,14 @@ class OAuthTransaction(db.Model):
     consumed_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
 
-class SmsChallenge(db.Model):
-    __tablename__ = "sms_challenges"
+class EmailChallenge(db.Model):
+    __tablename__ = "email_challenges"
 
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(
         db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
     )
-    phone_number = db.Column(db.String(16), nullable=False)
+    email = db.Column(db.String(255), nullable=False)
     code_hash = db.Column(db.String(64), nullable=False)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
     expires_at = db.Column(db.DateTime(timezone=True), nullable=False)

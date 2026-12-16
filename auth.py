@@ -5,7 +5,10 @@ import io
 import json
 import re
 import secrets
+import smtplib
+import ssl
 from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
 from functools import wraps
 from http.client import HTTPException
 from urllib.parse import urlencode
@@ -35,10 +38,10 @@ from sqlalchemy import or_
 from models import (
     AuditLog,
     BackupCode,
+    EmailChallenge,
     OAuthTransaction,
     PasswordResetToken,
     Role,
-    SmsChallenge,
     User,
     UserSession,
     db,
@@ -53,9 +56,9 @@ AUTH_COOKIE_NAME = "poliklinika_session"
 SESSION_IDLE_TIMEOUT = timedelta(minutes=30)
 SESSION_ABSOLUTE_TIMEOUT = timedelta(hours=8)
 RESET_TOKEN_LIFETIME = timedelta(minutes=15)
-SMS_CODE_LIFETIME = timedelta(minutes=10)
-SMS_CODE_SEND_COOLDOWN = timedelta(minutes=1)
-MAX_SMS_CODE_ATTEMPTS = 5
+EMAIL_CODE_LIFETIME = timedelta(minutes=10)
+EMAIL_CODE_SEND_COOLDOWN = timedelta(minutes=1)
+MAX_EMAIL_CODE_ATTEMPTS = 5
 LOCKOUT_DURATION = timedelta(minutes=5)
 MAX_FAILED_ATTEMPTS = 5
 GOOGLE_AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -69,7 +72,7 @@ class GoogleOAuthError(Exception):
     pass
 
 
-class SmsDeliveryError(Exception):
+class EmailDeliveryError(Exception):
     pass
 
 
@@ -127,12 +130,7 @@ def _token_hash(token):
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def _normalize_phone_number(value):
-    phone_number = re.sub(r"[\s()-]", "", (value or "").strip())
-    return phone_number if re.fullmatch(r"\+[1-9]\d{7,14}", phone_number) else None
-
-
-def _sms_code_hash(challenge_id, code):
+def _email_code_hash(challenge_id, code):
     message = "{}:{}".format(challenge_id, code).encode("ascii")
     key = current_app.config["SECRET_KEY"].encode("utf-8")
     return hmac.new(key, message, hashlib.sha256).hexdigest()
@@ -149,81 +147,71 @@ def _clear_pending_2fa():
     session.pop("pending_2fa_user_id", None)
     session.pop("pending_2fa_challenge_id", None)
     session.pop("pending_2fa_expires_at", None)
-    session.pop("pending_2fa_sms_failed", None)
-    session.pop("pending_2fa_sms_configuration_missing", None)
+    session.pop("pending_2fa_email_failed", None)
+    session.pop("pending_2fa_email_configuration_missing", None)
 
 
-def _send_sms(phone_number, body):
-    account_sid = current_app.config.get("TWILIO_ACCOUNT_SID")
-    auth_token = current_app.config.get("TWILIO_AUTH_TOKEN")
-    from_number = current_app.config.get("TWILIO_FROM_NUMBER")
-    if not account_sid or not auth_token or not from_number:
-        raise SmsDeliveryError("twilio_not_configured")
+def _send_email(recipient, subject, body):
+    host = current_app.config.get("SMTP_HOST")
+    port = current_app.config.get("SMTP_PORT")
+    username = current_app.config.get("SMTP_USERNAME")
+    password = current_app.config.get("SMTP_PASSWORD")
+    sender = current_app.config.get("SMTP_FROM_EMAIL")
+    if not all((host, port, username, password, sender)):
+        raise EmailDeliveryError("smtp_not_configured")
 
-    url = "https://api.twilio.com/2010-04-01/Accounts/{}/Messages.json".format(
-        account_sid
-    )
-    request_data = urlencode(
-        {"To": phone_number, "From": from_number, "Body": body}
-    ).encode("utf-8")
-    credentials = base64.b64encode(
-        "{}:{}".format(account_sid, auth_token).encode("utf-8")
-    ).decode("ascii")
-    sms_request = Request(
-        url,
-        data=request_data,
-        headers={
-            "Authorization": "Basic " + credentials,
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Accept": "application/json",
-        },
-        method="POST",
-    )
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = sender
+    message["To"] = recipient
+    message.set_content(body)
     try:
-        with urlopen(sms_request, timeout=10) as response:
-            if not 200 <= response.status < 300:
-                raise SmsDeliveryError("twilio_http_{}".format(response.status))
-            response.read(1_048_577)
-    except (HTTPError, URLError, TimeoutError, OSError) as error:
-        raise SmsDeliveryError("twilio_request_failed") from error
+        with smtplib.SMTP(host, port, timeout=10) as smtp:
+            smtp.ehlo()
+            smtp.starttls(context=ssl.create_default_context())
+            smtp.ehlo()
+            smtp.login(username, password)
+            smtp.send_message(message)
+    except (smtplib.SMTPException, OSError, TimeoutError) as error:
+        raise EmailDeliveryError("smtp_request_failed") from error
 
 
-def _issue_sms_code(user):
+def _issue_email_code(user):
     now = utc_now()
     recent_challenge = db.session.execute(
-        db.select(SmsChallenge)
+        db.select(EmailChallenge)
         .where(
-            SmsChallenge.user_id == user.id,
-            SmsChallenge.phone_number == user.phone_number,
-            SmsChallenge.consumed_at.is_(None),
-            SmsChallenge.created_at > now - SMS_CODE_SEND_COOLDOWN,
+            EmailChallenge.user_id == user.id,
+            EmailChallenge.email == user.email,
+            EmailChallenge.consumed_at.is_(None),
+            EmailChallenge.created_at > now - EMAIL_CODE_SEND_COOLDOWN,
         )
-        .order_by(SmsChallenge.created_at.desc())
+        .order_by(EmailChallenge.created_at.desc())
     ).scalars().first()
     if recent_challenge:
         session["pending_2fa_challenge_id"] = recent_challenge.id
         session["pending_2fa_expires_at"] = int(
-            (now + SMS_CODE_LIFETIME).timestamp()
+            _utc(recent_challenge.expires_at).timestamp()
         )
-        session.pop("pending_2fa_sms_failed", None)
-        session.pop("pending_2fa_sms_configuration_missing", None)
+        session.pop("pending_2fa_email_failed", None)
+        session.pop("pending_2fa_email_configuration_missing", None)
         return True
 
-    db.session.query(SmsChallenge).filter(
-        SmsChallenge.user_id == user.id,
-        SmsChallenge.consumed_at.is_(None),
+    db.session.query(EmailChallenge).filter(
+        EmailChallenge.user_id == user.id,
+        EmailChallenge.consumed_at.is_(None),
     ).update({"consumed_at": now})
     code = "{:06d}".format(secrets.randbelow(1_000_000))
-    challenge = SmsChallenge(
+    challenge = EmailChallenge(
         user_id=user.id,
-        phone_number=user.phone_number,
+        email=user.email,
         code_hash="",
         created_at=now,
-        expires_at=now + SMS_CODE_LIFETIME,
+        expires_at=now + EMAIL_CODE_LIFETIME,
     )
     db.session.add(challenge)
     db.session.flush()
-    challenge.code_hash = _sms_code_hash(challenge.id, code)
+    challenge.code_hash = _email_code_hash(challenge.id, code)
     db.session.commit()
 
     session["pending_2fa_challenge_id"] = challenge.id
@@ -231,31 +219,31 @@ def _issue_sms_code(user):
         _utc(challenge.expires_at).timestamp()
     )
     try:
-        _send_sms(
-            user.phone_number,
-            "Poliklinika kirish kodingiz: {}. Kod 10 daqiqada eskiradi.".format(
-                code
-            ),
+        _send_email(
+            user.email,
+            "Poliklinika tizimiga kirish kodi",
+            "Poliklinika hisobingizga kirish kodingiz: {}.\n"
+            "Kod 10 daqiqada eskiradi.".format(code),
         )
-    except SmsDeliveryError as error:
+    except EmailDeliveryError as error:
         challenge.consumed_at = utc_now()
         _audit(
-            "sms_otp_delivery_failed",
+            "email_otp_delivery_failed",
             "failed",
             user=user,
             details=str(error),
         )
         db.session.commit()
-        current_app.logger.error("SMS OTP delivery failed: %s", error)
-        session["pending_2fa_sms_failed"] = True
-        session["pending_2fa_sms_configuration_missing"] = (
-            str(error) == "twilio_not_configured"
+        current_app.logger.error("Email OTP delivery failed: %s", error)
+        session["pending_2fa_email_failed"] = True
+        session["pending_2fa_email_configuration_missing"] = (
+            str(error) == "smtp_not_configured"
         )
         return False
 
-    session.pop("pending_2fa_sms_failed", None)
-    session.pop("pending_2fa_sms_configuration_missing", None)
-    _audit("sms_otp_sent", "success", user=user)
+    session.pop("pending_2fa_email_failed", None)
+    session.pop("pending_2fa_email_configuration_missing", None)
+    _audit("email_otp_sent", "success", user=user)
     db.session.commit()
     return True
 
@@ -263,13 +251,11 @@ def _issue_sms_code(user):
 def _begin_two_factor(user):
     session["pending_2fa_user_id"] = user.id
     session["pending_2fa_expires_at"] = int(
-        (utc_now() + SMS_CODE_LIFETIME).timestamp()
+        (utc_now() + EMAIL_CODE_LIFETIME).timestamp()
     )
-    if not user.phone_number:
-        return redirect(url_for("auth.setup_2fa_phone"))
-    if not _issue_sms_code(user):
+    if not _issue_email_code(user):
         flash(
-            "SMS yuborilmadi. Authenticator/zaxira kodidan foydalaning yoki "
+            "Email kodi yuborilmadi. Authenticator/zaxira kodidan foydalaning yoki "
             "keyinroq qayta urinib ko'ring.",
             "warning",
         )
@@ -723,12 +709,9 @@ def register():
     if request.method == "POST":
         email = _normalize_email(request.form.get("email"))
         password = request.form.get("password", "")
-        phone_number = _normalize_phone_number(request.form.get("phone_number"))
         error = _password_error(password)
         if not email:
             error = "To'g'ri email manzilini kiriting."
-        elif not phone_number:
-            error = "Telefon raqamini xalqaro formatda kiriting, masalan +998901234567."
         if error:
             return render_template("register.html", error=error), 400
         if db.session.execute(
@@ -745,7 +728,6 @@ def register():
         user = User(
             email=email,
             password_hash=password_hasher.hash(password),
-            phone_number=phone_number,
         )
         user.roles.append(patient_role)
         db.session.add(user)
@@ -792,39 +774,6 @@ def login():
     return render_template("login.html")
 
 
-@auth.route("/2fa/phone", methods=["GET", "POST"])
-def setup_2fa_phone():
-    user_id = session.get("pending_2fa_user_id")
-    user = db.session.get(User, user_id) if user_id else None
-    if user is None or _pending_2fa_expired():
-        _clear_pending_2fa()
-        flash("Avval tizimga kirishni boshlang.", "warning")
-        return redirect(url_for("auth.login"))
-    if user.phone_verified_at:
-        return _begin_two_factor(user)
-
-    error = None
-    if request.method == "POST":
-        phone_number = _normalize_phone_number(request.form.get("phone_number"))
-        if not phone_number:
-            error = "Telefon raqamini xalqaro formatda kiriting, masalan +998901234567."
-        else:
-            user.phone_number = phone_number
-            db.session.commit()
-            if not _issue_sms_code(user):
-                flash(
-                    "SMS yuborilmadi. Authenticator/zaxira kodidan foydalaning "
-                    "yoki keyinroq qayta urinib ko'ring.",
-                    "warning",
-                )
-            return redirect(url_for("auth.verify_2fa"))
-    return render_template(
-        "2fa_phone.html",
-        phone_number=user.phone_number or "",
-        error=error,
-    )
-
-
 @auth.route("/2fa/verify", methods=["GET", "POST"])
 def verify_2fa():
     user_id = session.get("pending_2fa_user_id")
@@ -836,7 +785,7 @@ def verify_2fa():
 
     challenge_id = session.get("pending_2fa_challenge_id")
     challenge = (
-        db.session.get(SmsChallenge, challenge_id) if challenge_id else None
+        db.session.get(EmailChallenge, challenge_id) if challenge_id else None
     )
     if (
         challenge is not None
@@ -850,16 +799,16 @@ def verify_2fa():
     if request.method == "POST":
         code = request.form.get("code", "").strip()
         now = utc_now()
-        sms_valid = bool(
+        email_valid = bool(
             challenge
-            and challenge.attempts < MAX_SMS_CODE_ATTEMPTS
+            and challenge.attempts < MAX_EMAIL_CODE_ATTEMPTS
             and _utc(challenge.expires_at) > now
-            and challenge.phone_number == user.phone_number
+            and challenge.email == user.email
             and len(code) == 6
             and code.isdigit()
             and secrets.compare_digest(
                 challenge.code_hash,
-                _sms_code_hash(challenge.id, code),
+                _email_code_hash(challenge.id, code),
             )
         )
         totp_valid = bool(
@@ -870,7 +819,7 @@ def verify_2fa():
             and pyotp.TOTP(user.totp_secret).verify(code, valid_window=1)
         )
         used_backup_code = None
-        if not sms_valid and not totp_valid:
+        if not email_valid and not totp_valid:
             normalized_code = code.replace(" ", "").upper()
             if normalized_code:
                 used_backup_code = db.session.execute(
@@ -880,11 +829,11 @@ def verify_2fa():
                         BackupCode.used_at.is_(None),
                     )
                 ).scalar_one_or_none()
-        valid = sms_valid or totp_valid or used_backup_code is not None
+        valid = email_valid or totp_valid or used_backup_code is not None
         if not valid:
             if (
                 challenge
-                and challenge.attempts < MAX_SMS_CODE_ATTEMPTS
+                and challenge.attempts < MAX_EMAIL_CODE_ATTEMPTS
                 and _utc(challenge.expires_at) > now
             ):
                 challenge.attempts += 1
@@ -892,13 +841,13 @@ def verify_2fa():
             flash("Kod noto'g'ri yoki muddati o'tgan.", "danger")
             return render_template(
                 "2fa_verify.html",
-                phone_number=user.phone_number,
-                sms_failed=session.get("pending_2fa_sms_failed", False),
-                twilio_not_configured=session.get(
-                    "pending_2fa_sms_configuration_missing", False
+                email_address=user.email,
+                email_failed=session.get("pending_2fa_email_failed", False),
+                smtp_not_configured=session.get(
+                    "pending_2fa_email_configuration_missing", False
                 ),
                 totp_available=user.is_2fa_enabled,
-                sms_expired=bool(
+                email_expired=bool(
                     challenge and _utc(challenge.expires_at) <= now
                 ),
             ), 401
@@ -907,19 +856,17 @@ def verify_2fa():
             used_backup_code.used_at = utc_now()
         if challenge:
             challenge.consumed_at = now
-        if sms_valid and not user.phone_verified_at:
-            user.phone_verified_at = now
         _clear_pending_2fa()
         return _login_response(user)
     return render_template(
         "2fa_verify.html",
-        phone_number=user.phone_number,
-        sms_failed=session.get("pending_2fa_sms_failed", False),
-        twilio_not_configured=session.get(
-            "pending_2fa_sms_configuration_missing", False
+        email_address=user.email,
+        email_failed=session.get("pending_2fa_email_failed", False),
+        smtp_not_configured=session.get(
+            "pending_2fa_email_configuration_missing", False
         ),
         totp_available=user.is_2fa_enabled,
-        sms_expired=bool(
+        email_expired=bool(
             challenge and _utc(challenge.expires_at) <= utc_now()
         ),
     )

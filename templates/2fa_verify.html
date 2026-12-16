@@ -4,22 +4,22 @@
   <div class="col-md-6 col-lg-5">
     <h1 class="h3 mb-3">Ikki bosqichli tasdiqlash</h1>
     <p>
-      SMS orqali yuborilgan 6 xonali kodni kiriting.
-      {% if phone_number %}Raqam: {{ phone_number[-4:] }}{% endif %}
+      Google akkauntingiz emailiga yuborilgan 6 xonali kodni kiriting:
+      {{ email_address }}
       {% if totp_available %}Authenticator kodi yoki bir martalik zaxira kodidan ham foydalanishingiz mumkin.{% endif %}
     </p>
-    {% if sms_failed %}
+    {% if email_failed %}
       <div class="alert alert-warning" role="alert">
-        {% if twilio_not_configured %}
-          Twilio sozlanmagan. Server muhitida TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN va TWILIO_FROM_NUMBER qiymatlarini kiriting.
+        {% if smtp_not_configured %}
+          Email xizmati sozlanmagan. Server muhitida SMTP_USERNAME, SMTP_PASSWORD va SMTP_FROM_EMAIL qiymatlarini kiriting.
         {% else %}
-          SMS yuborilmadi. Twilio ulanishini tekshirib, keyinroq qayta urinib ko'ring.
+          Email yuborilmadi. Gmail SMTP sozlamalarini tekshirib, keyinroq qayta urinib ko'ring.
         {% endif %}
-        {% if not totp_available %}SMS kodi yuborilmagani uchun login hozircha yakunlanmaydi.{% endif %}
+        {% if not totp_available %}Email kodi yuborilmagani uchun login hozircha yakunlanmaydi.{% endif %}
       </div>
     {% endif %}
-    {% if sms_expired %}
-      <div class="alert alert-warning" role="alert">SMS kodi eskirgan. Qayta kirib yangi kod oling yoki zaxira usulidan foydalaning.</div>
+    {% if email_expired %}
+      <div class="alert alert-warning" role="alert">Email kodi eskirgan. Qayta kirib yangi kod oling yoki zaxira usulidan foydalaning.</div>
     {% endif %}
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for category, message in messages %}

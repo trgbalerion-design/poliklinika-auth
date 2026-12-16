@@ -5,15 +5,15 @@ from unittest.mock import patch
 
 import auth as auth_module
 from app import create_app
-from models import SmsChallenge, User, UserSession, db, utc_now
+from models import EmailChallenge, User, UserSession, db, utc_now
 
 
-class SmsTwoFactorTests(unittest.TestCase):
+class EmailTwoFactorTests(unittest.TestCase):
     def setUp(self):
         self.app = create_app(
             {
                 "TESTING": True,
-                "SECRET_KEY": "sms-2fa-test-key",
+                "SECRET_KEY": "email-2fa-test-key",
                 "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
                 "SESSION_COOKIE_SECURE": False,
             }
@@ -21,9 +21,8 @@ class SmsTwoFactorTests(unittest.TestCase):
         self.client = self.app.test_client()
         with self.app.app_context():
             self.user = User(
-                email="sms-user@example.com",
+                email="email-user@gmail.com",
                 password_hash=auth_module.password_hasher.hash("CorrectHorseBattery!"),
-                phone_number="+998901234567",
             )
             db.session.add(self.user)
             db.session.commit()
@@ -38,34 +37,74 @@ class SmsTwoFactorTests(unittest.TestCase):
 
     def _start_login_and_capture_code(self):
         page = self.client.get("/login")
-        messages = []
+        emails = []
         with patch.object(
             auth_module,
-            "_send_sms",
-            side_effect=lambda phone_number, message: messages.append(
-                (phone_number, message)
+            "_send_email",
+            side_effect=lambda recipient, subject, body: emails.append(
+                (recipient, subject, body)
             ),
         ):
             response = self.client.post(
                 "/login",
                 data={
                     "_csrf_token": self._csrf(page),
-                    "email": "sms-user@example.com",
+                    "email": "email-user@gmail.com",
                     "password": "CorrectHorseBattery!",
                 },
             )
-        code = re.search(r"(\d{6})", messages[0][1]).group(1)
-        return response, code, messages[0][0]
+        code = re.search(r"(\d{6})", emails[0][2]).group(1)
+        return response, code, emails[0][0]
 
-    def test_sms_code_expires_after_ten_minutes_and_completes_login(self):
+    def test_smtp_sender_uses_configured_gmail_connection(self):
+        self.app.config.update(
+            SMTP_HOST="smtp.gmail.com",
+            SMTP_PORT=587,
+            SMTP_USERNAME="sender@gmail.com",
+            SMTP_PASSWORD="app-password",
+            SMTP_FROM_EMAIL="sender@gmail.com",
+        )
+        with self.app.app_context(), patch.object(
+            auth_module.smtplib, "SMTP"
+        ) as smtp_factory:
+            auth_module._send_email(
+                "recipient@gmail.com", "Login code", "Your code is 123456."
+            )
+
+        smtp = smtp_factory.return_value.__enter__.return_value
+        smtp.starttls.assert_called_once()
+        message = smtp.send_message.call_args.args[0]
+        self.assertEqual(message["To"], "recipient@gmail.com")
+        self.assertEqual(message["From"], "sender@gmail.com")
+        self.assertIn("123456", message.get_content())
+
+    def test_registration_does_not_require_a_phone_number(self):
+        page = self.client.get("/register")
+        response = self.client.post(
+            "/register",
+            data={
+                "_csrf_token": self._csrf(page),
+                "email": "new-user@gmail.com",
+                "password": "AnotherCorrectHorse!",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            user = db.session.execute(
+                db.select(User).where(User.email == "new-user@gmail.com")
+            ).scalar_one()
+            self.assertIsNone(user.phone_number)
+
+    def test_email_code_expires_after_ten_minutes_and_completes_login(self):
         response, code, destination = self._start_login_and_capture_code()
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response.location.endswith("/2fa/verify"))
-        self.assertEqual(destination, "+998901234567")
+        self.assertEqual(destination, "email-user@gmail.com")
 
         with self.app.app_context():
             challenge = db.session.execute(
-                db.select(SmsChallenge)
+                db.select(EmailChallenge)
             ).scalar_one()
             self.assertAlmostEqual(
                 (challenge.expires_at - challenge.created_at).total_seconds(),
@@ -82,21 +121,19 @@ class SmsTwoFactorTests(unittest.TestCase):
         )
         self.assertEqual(verified.status_code, 302)
         with self.app.app_context():
-            challenge = db.session.get(SmsChallenge, challenge_id)
+            challenge = db.session.get(EmailChallenge, challenge_id)
             self.assertIsNotNone(challenge.consumed_at)
             self.assertEqual(
                 db.session.scalar(db.select(db.func.count(UserSession.id))),
                 1,
             )
-            self.assertIsNotNone(
-                db.session.get(User, self.user_id).phone_verified_at
-            )
+            self.assertEqual(db.session.get(User, self.user_id).email, destination)
 
-    def test_expired_sms_code_does_not_create_authenticated_session(self):
+    def test_expired_email_code_does_not_create_authenticated_session(self):
         response, code, _ = self._start_login_and_capture_code()
         with self.app.app_context():
             challenge = db.session.execute(
-                db.select(SmsChallenge)
+                db.select(EmailChallenge)
             ).scalar_one()
             challenge.expires_at = utc_now() - timedelta(seconds=1)
             db.session.commit()
@@ -113,13 +150,13 @@ class SmsTwoFactorTests(unittest.TestCase):
                 0,
             )
 
-    def test_login_fails_closed_when_twilio_is_not_configured(self):
+    def test_login_fails_closed_when_smtp_is_not_configured(self):
         page = self.client.get("/login")
         response = self.client.post(
             "/login",
             data={
                 "_csrf_token": self._csrf(page),
-                "email": "sms-user@example.com",
+                "email": "email-user@gmail.com",
                 "password": "CorrectHorseBattery!",
             },
         )
@@ -127,9 +164,10 @@ class SmsTwoFactorTests(unittest.TestCase):
         self.assertTrue(response.location.endswith("/2fa/verify"))
         verify_page = self.client.get(response.location)
         html = verify_page.get_data(as_text=True)
-        self.assertIn("TWILIO_ACCOUNT_SID", html)
-        self.assertIn("TWILIO_AUTH_TOKEN", html)
-        self.assertIn("TWILIO_FROM_NUMBER", html)
+        self.assertIn("SMTP_USERNAME", html)
+        self.assertIn("SMTP_PASSWORD", html)
+        self.assertIn("SMTP_FROM_EMAIL", html)
+        self.assertIn("email-user@gmail.com", html)
         with self.app.app_context():
             self.assertEqual(
                 db.session.scalar(db.select(db.func.count(UserSession.id))),

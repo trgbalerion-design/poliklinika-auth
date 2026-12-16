@@ -47,17 +47,14 @@ def _login(client, email, password=DEMO_PASSWORD, query_string=None):
         user = db.session.execute(
             db.select(User).where(User.email == email.casefold())
         ).scalar_one()
-        if not user.phone_number:
-            user.phone_number = "+15555550123"
-        user.phone_verified_at = datetime.now(timezone.utc)
         db.session.commit()
 
     page = client.get("/login", query_string=query_string)
     sent_messages = []
     with patch.object(
         auth_module,
-        "_send_sms",
-        side_effect=lambda phone_number, message: sent_messages.append(message),
+        "_send_email",
+        side_effect=lambda recipient, subject, body: sent_messages.append(body),
     ):
         response = client.post(
             "/login",
@@ -169,7 +166,6 @@ def _test_t4_mass_assignment():
             "_csrf_token": _csrf_token(page),
             "email": email,
             "password": DEMO_PASSWORD,
-            "phone_number": "+15555550123",
             "role": "admin",
         },
     )

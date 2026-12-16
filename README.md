@@ -44,11 +44,10 @@ bazaga qo'shadi; avvalgi kartalar shifokor biriktirish jadvaliga ko'chiriladi.
 - Server tomonidagi sessiya cookie'si HttpOnly va SameSite=Lax; sessiya 30
   daqiqalik harakatsizlikda yoki 8 soatdan so'ng tugaydi. `/logout` va
   `/logout-all` POST marshrutlari mavjud.
-- Parol yoki Google bilan birinchi bosqichdan o'tgach, har kirishda Twilio
-  orqali 6 xonali SMS kodi so'raladi; kod 10 daqiqada eskiradi va bir marta
-  ishlatiladi. Yangi yoki eski akkauntlar uchun telefon raqami xalqaro
-  `+998...` formatida kiritilib, SMS kodi bilan tasdiqlanadi.
-- TOTP sozlash `/2fa/setup` orqali; SMS ishlamaganida Authenticator kodi yoki
+- Parol yoki Google bilan birinchi bosqichdan o'tgach, har kirishda akkauntning
+  email manziliga 6 xonali kod yuboriladi; kod 10 daqiqada eskiradi va bir
+  marta ishlatiladi. Telefon raqami login tasdiqlashida talab qilinmaydi.
+- TOTP sozlash `/2fa/setup` orqali; email ishlamaganida Authenticator kodi yoki
   xeshlangan, bir martalik beshta zaxira kodidan foydalanish mumkin.
 - Parolni tiklash tokenlari 15 daqiqada tugaydi va bir marta ishlatiladi.
 - Google OAuth 2.0 / OIDC Authorization Code + PKCE `S256` oqimi, serverdagi
@@ -58,30 +57,31 @@ bazaga qo'shadi; avvalgi kartalar shifokor biriktirish jadvaliga ko'chiriladi.
   biriktirilishini tekshiruvchi ABAC va 15 daqiqalik, faqat o'qish uchun
   Break-glass ruxsati qo'llanadi.
 
-Hozircha email yuborish xizmati ulanmagan. Mahalliy sinov uchun `.env.example`
-`EXPOSE_RESET_LINKS=1` bilan keladi: tiklash havolasi sahifada va konsolda
-chiqariladi. Bu sozlama email egasini tasdiqlamaydi va ishlab chiqarish
-muhitida albatta `EXPOSE_RESET_LINKS=0` qilib, haqiqiy email yuborish oqimi
-qo'shilishi kerak. Reset havolasi faqat test yoki debug rejimida ko'rsatiladi.
-Ishlab chiqarishda `SESSION_COOKIE_SECURE=1` va kuchli, barqaror `SECRET_KEY`
-belgilang; `FLASK_DEBUG=0` bo'lsin.
+Mahalliy sinov uchun `.env.example` `EXPOSE_RESET_LINKS=1` bilan keladi:
+parolni tiklash havolasi sahifada va konsolda chiqariladi. Bu sozlama email
+egasini tasdiqlamaydi; SMTP email yuborish hozircha faqat login kodlari uchun
+ishlatiladi. Ishlab chiqarishda `EXPOSE_RESET_LINKS=0`,
+`SESSION_COOKIE_SECURE=1` va kuchli, barqaror `SECRET_KEY` belgilang;
+`FLASK_DEBUG=0` bo'lsin.
 
-Barcha forma POST so'rovlari CSRF tokeni bilan himoyalangan. Bu boshlang'ich
-auth qatlamiga email tasdiqlash, parolni tiklash email jo'natish, rate-limitni
-IP bo'yicha boshqarish va ma'muriy foydalanuvchi yaratish hali kiritilmagan.
+Barcha forma POST so'rovlari CSRF tokeni bilan himoyalangan. Ro'yxatdan
+o'tishda alohida email tasdiqlash oqimi, parolni tiklash emailini jo'natish,
+rate-limitni IP bo'yicha boshqarish va ma'muriy foydalanuvchi yaratish hali
+kiritilmagan.
 
 Google OAuth uchun Google Cloud Console'da OAuth Web client yarating, callback
 URI'ni aniq `GOOGLE_REDIRECT_URI` bilan bir xil qilib ruxsat eting va uchala
-`GOOGLE_*` qiymatni `.env` fayliga kiriting. SMS uchun Twilio'dan
-`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` va `TWILIO_FROM_NUMBER` qiymatlarini
-`.env`/Vercel environment'iga kiriting. SMS yuborish ishlamasa, yoqilgan TOTP
-yoki bir martalik zaxira kodlari muqobil tasdiqlash bo'lib xizmat qiladi;
-aks holda login yakunlanmaydi.
-`GOOGLE_CLIENT_SECRET` hech qachon
-brauzerga yuborilmaydi. Ulanish bosqichidagi `state`, `nonce` va PKCE verifier
-`oauth_transactions` jadvalida qisqa muddatga saqlanadi; callback'da state
-birinchi bo'lib tekshiriladi. Google orqali kirish ham SMS tasdiqlashini talab
-qiladi; yoqilgan TOTP yoki zaxira kodlari muqobil usul bo'lib qoladi.
+`GOOGLE_*` qiymatni `.env` fayliga kiriting. Email kodi yuborish uchun Google
+akkauntida 2 bosqichli tasdiqlashni yoqib, App Password yarating va
+`SMTP_USERNAME` ga Gmail manzilini, `SMTP_PASSWORD` ga App Password'ni kiriting.
+`SMTP_FROM_EMAIL` odatda shu Gmail manzili bo'ladi. Email yuborish ishlamasa,
+yoqilgan TOTP yoki bir martalik zaxira kodlari muqobil tasdiqlash bo'lib xizmat
+qiladi; aks holda login yakunlanmaydi.
+`GOOGLE_CLIENT_SECRET` hech qachon brauzerga yuborilmaydi. Ulanish
+bosqichidagi `state`, `nonce` va PKCE verifier `oauth_transactions` jadvalida
+qisqa muddatga saqlanadi; callback'da state birinchi bo'lib tekshiriladi.
+Google orqali kirish ham email tasdiqlashini talab qiladi; yoqilgan TOTP yoki
+zaxira kodlari muqobil usul bo'lib qoladi.
 
 Ilk administrator uchun avval oddiy foydalanuvchi hisobini yarating, so'ng
 ishonchli server muhitida `flask --app app grant-admin user@example.com`
@@ -106,9 +106,11 @@ environment variable'larni kiriting:
 | `SESSION_COOKIE_SECURE` | `1` |
 | `EXPOSE_RESET_LINKS` | `0` |
 | `DEMO_LOGIN_ENABLED` | `0` |
-| `TWILIO_ACCOUNT_SID` | Twilio Account SID |
-| `TWILIO_AUTH_TOKEN` | Twilio Auth Token |
-| `TWILIO_FROM_NUMBER` | Twilio'da tasdiqlangan yuboruvchi raqam |
+| `SMTP_HOST` | Gmail uchun `smtp.gmail.com` |
+| `SMTP_PORT` | `587` (STARTTLS) |
+| `SMTP_USERNAME` | Yuboruvchi Gmail manzili |
+| `SMTP_PASSWORD` | Shu Google akkauntning App Password'i |
+| `SMTP_FROM_EMAIL` | Ko'rsatiladigan yuboruvchi manzil |
 
 `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` va `GOOGLE_REDIRECT_URI` Google
 OAuth ishlatilsa, Vercel'da alohida sozlanadi. OAuth callback manzili deploy

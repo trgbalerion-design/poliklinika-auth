@@ -115,35 +115,18 @@ class GoogleOAuthTests(unittest.TestCase):
 
         return response
 
-    def _finish_sms_login(self, client, response):
-        phone_page = client.get(response.location)
-        token = re.search(
+    def _finish_email_login(self, client, response, sent_email):
+        verify_page = client.get(response.location)
+        csrf = re.search(
             r'name="_csrf_token" value="([^"]+)"',
-            phone_page.get_data(as_text=True),
+            verify_page.get_data(as_text=True),
         ).group(1)
-        sent_messages = []
-        with patch.object(
-            auth_module,
-            "_send_sms",
-            side_effect=lambda phone_number, message: sent_messages.append(message),
-        ):
-            challenge_response = client.post(
-                response.location,
-                data={
-                    "_csrf_token": token,
-                    "phone_number": "+15555550123",
-                },
-            )
-            verify_page = client.get(challenge_response.location)
-            csrf = re.search(
-                r'name="_csrf_token" value="([^"]+)"',
-                verify_page.get_data(as_text=True),
-            ).group(1)
-            code = re.search(r"(\d{6})", sent_messages[-1]).group(1)
-            return client.post(
-                challenge_response.location,
-                data={"_csrf_token": csrf, "code": code},
-            )
+        self.assertIn(sent_email[0], verify_page.get_data(as_text=True))
+        code = re.search(r"(\d{6})", sent_email[1]).group(1)
+        return client.post(
+            response.location,
+            data={"_csrf_token": csrf, "code": code},
+        )
 
     def test_state_mismatch_is_rejected_and_audited_before_exchange(self):
         client = self.app.test_client()
@@ -169,16 +152,25 @@ class GoogleOAuthTests(unittest.TestCase):
     def test_pkce_callback_verifies_jwt_and_creates_patient(self):
         state, nonce, verifier = self._begin_flow()
         token = self._id_token(nonce, "patient@example.com", "google-subject")
+        sent_emails = []
         with patch.object(
             auth_module,
             "_google_json_request",
             side_effect=self._google_response(token, verifier),
+        ), patch.object(
+            auth_module,
+            "_send_email",
+            side_effect=lambda recipient, subject, body: sent_emails.append(
+                (recipient, body)
+            ),
         ):
             response = self.client.get(
                 "/auth/google/callback",
                 query_string={"state": state, "code": "authorization-code"},
             )
-        response = self._finish_sms_login(self.client, response)
+        response = self._finish_email_login(
+            self.client, response, sent_emails[-1]
+        )
         self.assertEqual(response.status_code, 302)
         self.assertIn("HttpOnly", response.headers.get("Set-Cookie", ""))
         with self.app.app_context():
@@ -204,16 +196,25 @@ class GoogleOAuthTests(unittest.TestCase):
 
         state, nonce, verifier = self._begin_flow()
         token = self._id_token(nonce, "existing@example.com", "linked-subject")
+        sent_emails = []
         with patch.object(
             auth_module,
             "_google_json_request",
             side_effect=self._google_response(token, verifier),
+        ), patch.object(
+            auth_module,
+            "_send_email",
+            side_effect=lambda recipient, subject, body: sent_emails.append(
+                (recipient, body)
+            ),
         ):
             response = self.client.get(
                 "/auth/google/callback",
                 query_string={"state": state, "code": "authorization-code"},
             )
-        response = self._finish_sms_login(self.client, response)
+        response = self._finish_email_login(
+            self.client, response, sent_emails[-1]
+        )
         self.assertEqual(response.status_code, 302)
         with self.app.app_context():
             user = db.session.get(User, user_id)
