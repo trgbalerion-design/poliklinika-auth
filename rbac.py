@@ -244,7 +244,7 @@ def dashboard():
             db.select(MedicalRecord)
             .where(MedicalRecord.patient_id == user.id)
             .order_by(MedicalRecord.created_at.desc())
-        ).scalars()
+        ).scalars().all()
     if "shifokor" in roles:
         assignments = db.session.execute(
             db.select(PatientDoctorAssignment)
@@ -265,11 +265,11 @@ def dashboard():
             )
             .where(MedicalRecord.doctor_id == user.id)
             .order_by(MedicalRecord.created_at.desc())
-        ).scalars()
+        ).scalars().all()
     if "hamshira" in roles:
         data["nurse_records"] = db.session.execute(
             db.select(MedicalRecord).order_by(MedicalRecord.created_at.desc()).limit(100)
-        ).scalars()
+        ).scalars().all()
     if "registrator" in roles:
         data["patients"] = db.session.execute(
             db.select(User).where(User.roles.any(Role.name == "bemor")).order_by(User.email)
@@ -279,7 +279,7 @@ def dashboard():
         ).scalars().all()
         data["registrator_records"] = db.session.execute(
             db.select(MedicalRecord).order_by(MedicalRecord.created_at.desc()).limit(100)
-        ).scalars()
+        ).scalars().all()
 
     return render_template("dashboard.html", **data)
 

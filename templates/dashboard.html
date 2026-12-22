@@ -1,26 +1,49 @@
 {% extends "base.html" %}
 {% block content %}
-<h1 class="h3 mb-4">Boshqaruv paneli</h1>
-
-<section class="mb-4" aria-label="Sizga tegishli rollar">
-  <div class="d-flex flex-wrap gap-2">
-    {% if 'bemor' in roles %}
-      <a class="btn btn-outline-primary" href="#role-patient">Bemor paneli</a>
-    {% endif %}
-    {% if 'shifokor' in roles %}
-      <a class="btn btn-outline-primary" href="#role-doctor">Shifokor paneli</a>
-    {% endif %}
-    {% if 'hamshira' in roles %}
-      <a class="btn btn-outline-primary" href="#role-nurse">Hamshira paneli</a>
-    {% endif %}
-    {% if 'registrator' in roles %}
-      <a class="btn btn-outline-primary" href="#role-registrator">Registrator paneli</a>
-    {% endif %}
-    {% if 'admin' in roles %}
-      <a class="btn btn-outline-primary" href="{{ url_for('rbac.admin_panel') }}">Admin paneli</a>
-    {% endif %}
+<div class="page-heading">
+  <div>
+    <p class="page-eyebrow">Boshqaruv markazi</p>
+    <h1>Boshqaruv</h1>
   </div>
-</section>
+</div>
+
+<div class="stat-grid">
+  <article class="stat-card">
+    <div class="stat-icon stat-blue">▣</div>
+    <div><span class="stat-label">Jami kartalar</span><strong>{{ (records|length if records is defined else 0) + (registrator_records|length if registrator_records is defined else 0) + (patient_records|length if patient_records is defined else 0) }}</strong></div>
+  </article>
+  <article class="stat-card">
+    <div class="stat-icon stat-amber">◷</div>
+    <div><span class="stat-label">Kutilmoqda</span><strong>0</strong></div>
+  </article>
+  <article class="stat-card">
+    <div class="stat-icon stat-green">✓</div>
+    <div><span class="stat-label">Tasdiqlangan</span><strong>0</strong></div>
+  </article>
+  <article class="stat-card">
+    <div class="stat-icon stat-purple">✓</div>
+    <div><span class="stat-label">Yakunlangan</span><strong>0</strong></div>
+  </article>
+</div>
+
+<div class="dashboard-grid">
+  <article class="panel">
+    <div class="panel-header">
+      <h2>Tibbiy bo'limlar</h2>
+    </div>
+    <div class="panel-body">
+      <p class="panel-empty">Rolingizga biriktirilgan bo'limlar va xizmatlar</p>
+    </div>
+  </article>
+  <article class="panel">
+    <div class="panel-header">
+      <h2>Oxirgi bandlovlar</h2>
+    </div>
+    <div class="panel-body">
+      <p class="panel-empty">Hozirgi tibbiy yozuvlar va navbatlar</p>
+    </div>
+  </article>
+</div>
 
 {% if 'bemor' in roles %}
   <section class="role-section mb-5" id="role-patient">
