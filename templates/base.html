@@ -57,6 +57,16 @@
         </header>
         <div class="app-content">
     {% else %}
+      <header class="public-header">
+        <a class="public-brand" href="{{ url_for('index') }}">
+          <span class="brand-mark">+</span>
+          <span>Poliklinika</span>
+        </a>
+        <nav class="public-nav" aria-label="Foydalanuvchi menyusi">
+          <a class="public-login" href="{{ url_for('auth.login') }}">Kirish</a>
+          <a class="btn btn-primary public-register" href="{{ url_for('auth.register') }}">Ro'yxatdan o'tish</a>
+        </nav>
+      </header>
       <main class="container auth-container">
     {% endif %}
       {% with messages = get_flashed_messages(with_categories=true) %}
@@ -68,8 +78,15 @@
         {% endfor %}
       {% endwith %}
       {% block content %}
-        <h1 class="h3">Poliklinika</h1>
-        <p class="text-body-secondary">Tizim ishga tushdi.</p>
+        <section class="welcome-card">
+          <p class="page-eyebrow">Sog'lig'ingiz biz uchun muhim</p>
+          <h1>Poliklinika elektron tibbiy kartasi</h1>
+          <p class="text-body-secondary">Tibbiy ma'lumotlaringiz va xizmatlaringizni qulay boshqaring.</p>
+          <div class="welcome-actions">
+            <a class="btn btn-primary" href="{{ url_for('auth.login') }}">Saytga kirish</a>
+            <a class="btn btn-outline-primary" href="{{ url_for('auth.register') }}">Ro'yxatdan o'tish</a>
+          </div>
+        </section>
       {% endblock %}
     {% if current_user %}
         </div>
