@@ -3,7 +3,7 @@ import secrets
 
 import click
 from dotenv import load_dotenv
-from flask import Flask, render_template
+from flask import Flask, g, redirect, url_for
 from sqlalchemy import inspect, text
 
 from models import (
@@ -76,7 +76,9 @@ def create_app(test_config=None):
 
     @app.get("/")
     def index():
-        return render_template("base.html", title="Poliklinika")
+        if g.get("current_user") is not None:
+            return redirect(url_for("rbac.dashboard"))
+        return redirect(url_for("auth.login"))
 
     @app.cli.command("grant-admin")
     @click.argument("email")

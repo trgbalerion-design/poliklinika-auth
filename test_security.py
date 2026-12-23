@@ -243,7 +243,7 @@ def _test_t7_logout_revokes_old_cookie():
     if old_cookie is None:
         raise AssertionError("Login cookie topilmadi.")
     old_token = old_cookie.value
-    page = client.get("/")
+    page = client.get("/dashboard")
     logout_response = client.post(
         "/logout",
         data={"_csrf_token": _csrf_token(page)},
@@ -372,7 +372,7 @@ def _test_t10_open_redirect():
     passed = (
         response.status_code == 302
         and target.netloc != "evil.com"
-        and target.path == "/"
+        and target.path == "/dashboard"
     )
     return "HTTP {}; yo'naltirish manzili={!r}".format(
         response.status_code, response.location

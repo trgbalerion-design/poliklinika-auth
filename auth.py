@@ -343,7 +343,7 @@ def _login_response(user):
     _audit("login", "success", user=user)
     db.session.commit()
     session.clear()
-    response = make_response(redirect(url_for("index")))
+    response = make_response(redirect(url_for("rbac.dashboard")))
     response.set_cookie(
         AUTH_COOKIE_NAME,
         raw_token,
