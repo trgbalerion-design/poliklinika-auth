@@ -1,8 +1,8 @@
 # Poliklinika elektron tibbiy kartasi
 
-Flask va SQLite asosidagi poliklinika loyihasi. Autentifikatsiya va sessiyalar
-loyiha ichida amalga oshirilgan; Firebase, Auth0 yoki boshqa tayyor auth-servis
-ishlatilmaydi.
+Flask ilovasi. Standart sozlamada SQLite ishlatiladi; `DATABASE_URL` orqali
+PostgreSQL kabi boshqa qo'llab-quvvatlanadigan baza ham tanlanishi mumkin.
+Autentifikatsiya va sessiya boshqaruvi ilovaning o'zida amalga oshiriladi.
 
 ## Ishga tushirish (Windows PowerShell)
 
@@ -17,13 +17,13 @@ Copy-Item .env.example .env
 almashtiring. PowerShell'da xavfsiz tasodifiy qiymat yaratish:
 
 ```powershell
-python -c "import secrets; print(secrets.token_urlsafe(48))"
+py -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
 So'ng:
 
 ```powershell
-python app.py
+py app.py
 ```
 
 Ilova `http://127.0.0.1:5000` manzilida ishga tushadi. SQLite fayli
@@ -39,58 +39,68 @@ bazaga qo'shadi; avvalgi kartalar shifokor biriktirish jadvaliga ko'chiriladi.
 
 - Ro'yxatdan o'tish va kirish; parollar Argon2id bilan xeshlanadi va keng
   tarqalgan parollar rad etiladi.
-- Ketma-ket 5 ta noto'g'ri credential urinishidan keyin akkaunt 5 daqiqaga
-  bloklanadi; hodisalar `audit_logs` ga yoziladi.
+- Akkaunt uchun ketma-ket 5 ta noto'g'ri credential urinishidan so'ng 5
+  daqiqalik blok qo'llanadi. Bundan tashqari, bitta `request.remote_addr`
+  manzilidan 15 daqiqada 20 ta login xatosi yoki bloklangan urinish qayd
+  etilgach, keyingi login urinishlari 429 bilan cheklanadi.
+- Parol tiklash so'rovlari har bir `request.remote_addr` manzili uchun
+  15 daqiqada 10 taga cheklangan. Urinishlar va autentifikatsiya hodisalari
+  `audit_logs` jadvalida qayd etiladi.
 - Server tomonidagi sessiya cookie'si HttpOnly va SameSite=Lax; sessiya 30
   daqiqalik harakatsizlikda yoki 8 soatdan so'ng tugaydi. `/logout` va
   `/logout-all` POST marshrutlari mavjud.
-- Parol yoki Google bilan birinchi bosqichdan o'tgach, har kirishda akkauntning
-  email manziliga 6 xonali kod yuboriladi; kod 10 daqiqada eskiradi va bir
-  marta ishlatiladi. Telefon raqami login tasdiqlashida talab qilinmaydi.
+- Parol yoki Google bilan birinchi bosqichdan o'tgach, emailga 6 xonali kod
+  yuboriladi; kod 10 daqiqada eskiradi va bir marta ishlatiladi. Bu bosqich
+  ishlashi uchun SMTP sozlamalari kerak.
 - TOTP sozlash `/2fa/setup` orqali; email ishlamaganida Authenticator kodi yoki
   xeshlangan, bir martalik beshta zaxira kodidan foydalanish mumkin.
-- Parolni tiklash tokenlari 15 daqiqada tugaydi va bir marta ishlatiladi.
-- Google OAuth 2.0 / OIDC Authorization Code + PKCE `S256` oqimi, serverdagi
-  vaqtinchalik tranzaksiya, JWKS/RS256 tekshiruvi va email bo'yicha xavfsiz
-  akkaunt bog'lash mavjud.
+- Parolni tiklash havolasi SMTP orqali yuboriladi. Token 15 daqiqada tugaydi
+  va bir marta ishlatiladi; parol almashtirilganda faol sessiyalar bekor qilinadi.
+- Google OAuth 2.0 / OIDC Authorization Code + PKCE `S256` oqimi, vaqtinchalik
+  tranzaksiya va JWKS/RS256 ID token tekshiruvi mavjud. Tasdiqlangan Google
+  emaili mavjud parolli akkauntga bog'lanishi mumkin.
 - Bemor/shifokor/hamshira/registrator/admin uchun server-side RBAC, shifokor
   biriktirilishini tekshiruvchi ABAC va 15 daqiqalik, faqat o'qish uchun
   Break-glass ruxsati qo'llanadi.
 
-Mahalliy sinov uchun `.env.example` `EXPOSE_RESET_LINKS=1` bilan keladi:
-parolni tiklash havolasi sahifada va konsolda chiqariladi. Bu sozlama email
-egasini tasdiqlamaydi; SMTP email yuborish hozircha faqat login kodlari uchun
-ishlatiladi. Ishlab chiqarishda `EXPOSE_RESET_LINKS=0`,
-`SESSION_COOKIE_SECURE=1` va kuchli, barqaror `SECRET_KEY` belgilang;
-`FLASK_DEBUG=0` bo'lsin.
+`.env.example` lokal ishlatish uchun `FLASK_DEBUG=1` va
+`EXPOSE_RESET_LINKS=1` qiymatlaridan foydalanadi. Shu holatda parol tiklash
+havolasi sahifada va konsolda chiqariladi; bu emailga egalikni tasdiqlamaydi.
+Production muhitida `FLASK_DEBUG=0`, `EXPOSE_RESET_LINKS=0`,
+`SESSION_COOKIE_SECURE=1` va maxfiy, barqaror `SECRET_KEY` sozlang. SMTP
+ishlamasa, parol tiklash emaili yuborilmaydi; xatolik server logiga yoziladi.
 
-Barcha forma POST so'rovlari CSRF tokeni bilan himoyalangan. Ro'yxatdan
-o'tishda alohida email tasdiqlash oqimi, parolni tiklash emailini jo'natish,
-rate-limitni IP bo'yicha boshqarish va ma'muriy foydalanuvchi yaratish hali
-kiritilmagan.
+Barcha forma POST so'rovlari CSRF tokeni tekshiruvidan o'tadi. Ro'yxatdan
+o'tishda emailni alohida tasdiqlash oqimi yo'q. Login va parol tiklash
+cheklovlari ilovaning audit yozuvlari va `request.remote_addr` qiymatiga
+tayanadi; proksi ortida to'g'ri IP aniqlanishi deploy sozlamalariga bog'liq.
+Bu cheklovlar taqsimlangan rate-limit xizmati emas. Admin panelida admin roli
+serverda tekshirilgach foydalanuvchi yaratish va rollarini boshqarish mumkin.
 
 Google OAuth uchun Google Cloud Console'da OAuth Web client yarating, callback
 URI'ni aniq `GOOGLE_REDIRECT_URI` bilan bir xil qilib ruxsat eting va uchala
 `GOOGLE_*` qiymatni `.env` fayliga kiriting. Email kodi yuborish uchun Google
 akkauntida 2 bosqichli tasdiqlashni yoqib, App Password yarating va
-`SMTP_USERNAME` ga Gmail manzilini, `SMTP_PASSWORD` ga App Password'ni kiriting.
-`SMTP_FROM_EMAIL` odatda shu Gmail manzili bo'ladi. Email yuborish ishlamasa,
-yoqilgan TOTP yoki bir martalik zaxira kodlari muqobil tasdiqlash bo'lib xizmat
-qiladi; aks holda login yakunlanmaydi.
-`GOOGLE_CLIENT_SECRET` hech qachon brauzerga yuborilmaydi. Ulanish
-bosqichidagi `state`, `nonce` va PKCE verifier `oauth_transactions` jadvalida
-qisqa muddatga saqlanadi; callback'da state birinchi bo'lib tekshiriladi.
-Google orqali kirish ham email tasdiqlashini talab qiladi; yoqilgan TOTP yoki
-zaxira kodlari muqobil usul bo'lib qoladi.
+`SMTP_USERNAME` ga yuboruvchi Gmail manzilini, `SMTP_PASSWORD` ga App
+Password'ni kiriting. `SMTP_FROM_EMAIL` bo'sh bo'lsa, `SMTP_USERNAME`
+yuboruvchi sifatida ishlatiladi. Email kodi yuborilmasa, yoqilgan TOTP yoki
+zaxira kodi bilan tasdiqlash mumkin; muqobil usul bo'lmasa, login yakunlanmaydi.
+`GOOGLE_CLIENT_SECRET` server konfiguratsiyasida saqlanadi. OAuth
+`state`, `nonce` va PKCE verifier vaqtinchalik tranzaksiyada saqlanadi;
+callback'da `state` token almashinuvidan oldin tekshiriladi. Google loginidan
+keyin ham ilovaning email/TOTP tasdiqlash bosqichi qo'llanadi.
 
-Ilk administrator uchun avval oddiy foydalanuvchi hisobini yarating, so'ng
-ishonchli server muhitida `flask --app app grant-admin user@example.com`
-buyrug'ini bajaring. Admin o'z rolini veb-panel orqali o'zgartira olmaydi.
-Registrator bemorni shifokorga biriktirishi/yangi karta ochishi, hamshira
-vitals (qon bosimi, harorat) kiritishi, shifokor esa biriktirilgan kartadagi
-tashxis va retseptlarni tahrirlashi mumkin. Registrator tashxisni, hamshira
-tashxis/retseptni o'zgartira olmaydi; rad etilgan amallar va Break-glass
-sababi audit jurnaliga yoziladi.
+Ilk administrator uchun avval oddiy hisob yarating, so'ng server muhitida
+`py -m flask --app app grant-admin user@example.com` buyrug'ini bajaring. Buyruq
+mavjud hisobga admin rolini beradi. Keyinchalik admin panelidan foydalanuvchi
+yaratish va rollarni boshqarish mumkin; admin o'z rolini paneldan o'zgartira
+olmaydi. Ilovada registrator bemorni shifokorga biriktirishi/yangi karta
+ochishi, hamshira ko'rsatkichlar kiritishi, shifokor biriktirilgan kartadagi
+tashxis va retseptlarni tahrirlashi uchun rollar tekshiriladi. Shifokor uchun
+Break-glass ruxsati 15 daqiqa davomida faqat o'qish huquqini beradi. Bu
+funksiyalar qonuniy, tibbiy yoki maxfiylik talablariga muvofiqlikni
+sertifikatlamaydi; haqiqiy tibbiy ma'lumotlar bilan ishlatishdan oldin
+mustaqil xavfsizlik va muvofiqlik tekshiruvi talab etiladi.
 
 ## Vercel'ga joylash
 
@@ -101,7 +111,7 @@ environment variable'larni kiriting:
 | O'zgaruvchi | Qiymat |
 |---|---|
 | `DATABASE_URL` | Neon'dan olingan pooled PostgreSQL connection string |
-| `SECRET_KEY` | `python -c "import secrets; print(secrets.token_urlsafe(48))"` orqali yaratilgan tasodifiy qiymat |
+| `SECRET_KEY` | `py -c "import secrets; print(secrets.token_urlsafe(48))"` orqali yaratilgan tasodifiy qiymat |
 | `FLASK_DEBUG` | `0` |
 | `SESSION_COOKIE_SECURE` | `1` |
 | `EXPOSE_RESET_LINKS` | `0` |
@@ -113,22 +123,23 @@ environment variable'larni kiriting:
 | `SMTP_FROM_EMAIL` | Ko'rsatiladigan yuboruvchi manzil |
 
 `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` va `GOOGLE_REDIRECT_URI` Google
-OAuth ishlatilsa, Vercel'da alohida sozlanadi. OAuth callback manzili deploy
-qilingan domen bilan HTTPS orqali mos kelishi kerak.
+OAuth ishlatilsa, Vercel'da alohida sozlanadi. `GOOGLE_REDIRECT_URI` Google
+Console'da ruxsat etilgan callback URL bilan aynan mos bo'lishi kerak.
 
 Vercel'dagi fayl tizimi doimiy ma'lumotlar bazasi emas. Mahalliy
 `instance/poliklinika.db` avtomatik ko'chirilmaydi; u `.gitignore` orqali
 deployga kiritilmaydi. Neon bazasida jadvallar ilova birinchi ishga tushganda
-yaratiladi. Haqiqiy bemor ma'lumotlarini yuklashdan oldin zaxira, kirish
-ruxsatlari va maxfiylik talablarini tekshiring. Demo hisoblarini ishlab
-chiqarish bazasiga qo'shmang.
+yaratiladi. Bu deploy yo'riqnomasi ma'lumotlarni zaxiralash, saqlash muddati,
+kirish siyosati yoki maxfiylik/qonuniy muvofiqlikni sozlamaydi. Haqiqiy
+tibbiy ma'lumotlarni joylashdan oldin shu talablarni alohida baholang.
+Demo hisoblarini production bazasiga qo'shmang.
 
 ## Demo foydalanuvchilar
 
 Demo hisoblari va namunaviy tibbiy kartalarni yaratish uchun:
 
 ```powershell
-python seed.py
+py seed.py
 ```
 
 Skript mavjud foydalanuvchining parolini yoki namunaviy kartani qayta
@@ -155,7 +166,7 @@ tashlang yoki parollarini almashtiring.
 Virtual muhit va bog'liqliklar o'rnatilgandan keyin quyidagini ishga tushiring:
 
 ```powershell
-python test_security.py
+py test_security.py
 ```
 
 Skript alohida, in-memory SQLite bazasidan foydalanib, T1–T12 ssenariylarining

@@ -61,6 +61,9 @@ EMAIL_CODE_SEND_COOLDOWN = timedelta(minutes=1)
 MAX_EMAIL_CODE_ATTEMPTS = 5
 LOCKOUT_DURATION = timedelta(minutes=5)
 MAX_FAILED_ATTEMPTS = 5
+IP_LOGIN_LIMIT = 20
+IP_RESET_REQUEST_LIMIT = 10
+IP_RATE_WINDOW = timedelta(minutes=15)
 GOOGLE_AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
 GOOGLE_JWKS_ENDPOINT = "https://www.googleapis.com/oauth2/v3/certs"
@@ -308,6 +311,24 @@ def _record_failure(user, action="login_failed"):
     else:
         _audit(action, "failed")
     db.session.commit()
+
+
+def _ip_attempt_count(action_names, ip_address):
+    cutoff = utc_now() - IP_RATE_WINDOW
+    return db.session.scalar(
+        db.select(db.func.count(AuditLog.id)).where(
+            AuditLog.ip_address == ip_address,
+            AuditLog.action.in_(action_names),
+            AuditLog.timestamp >= cutoff,
+        )
+    ) or 0
+
+
+def _ip_login_limited():
+    return _ip_attempt_count(
+        ("login_failed", "login_blocked"),
+        request.remote_addr,
+    ) >= IP_LOGIN_LIMIT
 
 
 def _revoke_presented_session():
@@ -753,6 +774,11 @@ def register():
 @auth.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
+        if _ip_login_limited():
+            _audit("ip_login_rate_limit", "limited")
+            db.session.commit()
+            flash("Juda ko'p urinish amalga oshirildi. Keyinroq urinib ko'ring.", "danger")
+            return render_template("login.html"), 429
         email = _normalize_email(request.form.get("email"))
         password = request.form.get("password", "")
         user = None
@@ -942,6 +968,18 @@ def setup_2fa():
 def forgot_password():
     reset_url = None
     if request.method == "POST":
+        reset_request_count = _ip_attempt_count(
+            ("password_reset_request",),
+            request.remote_addr,
+        )
+        if reset_request_count >= IP_RESET_REQUEST_LIMIT:
+            _audit("ip_password_reset_rate_limit", "limited")
+            db.session.commit()
+            return render_template(
+                "forgot_password.html",
+                reset_url=None,
+                error="Juda ko'p so'rov yuborildi. Keyinroq urinib ko'ring.",
+            ), 429
         email = _normalize_email(request.form.get("email"))
         user = None
         if email:
@@ -963,6 +1001,7 @@ def forgot_password():
                     expires_at=now + RESET_TOKEN_LIFETIME,
                 )
             )
+        _audit("password_reset_request", "accepted", user=user)
         _audit("password_reset_requested", "accepted", user=user)
         db.session.commit()
 
@@ -974,6 +1013,40 @@ def forgot_password():
                 "auth.reset_password", token=raw_token
             )
             print("Password reset test link: " + reset_url, flush=True)
+        elif user:
+            try:
+                reset_link = url_for(
+                    "auth.reset_password",
+                    token=raw_token,
+                    _external=True,
+                )
+                _send_email(
+                    user.email,
+                    "Poliklinika parolini tiklash",
+                    "Parolingizni tiklash havolasi:\n{}\n"
+                    "Havola 15 daqiqada eskiradi.".format(reset_link),
+                )
+                db.session.add(
+                    AuditLog(
+                        user_id=user.id,
+                        action="password_reset_email",
+                        status="success",
+                        ip_address=request.remote_addr,
+                    )
+                )
+                db.session.commit()
+            except EmailDeliveryError as error:
+                db.session.add(
+                    AuditLog(
+                        user_id=user.id,
+                        action="password_reset_email",
+                        status="failed",
+                        ip_address=request.remote_addr,
+                        details=str(error),
+                    )
+                )
+                db.session.commit()
+                current_app.logger.error("Password reset email failed: %s", error)
     return render_template("forgot_password.html", reset_url=reset_url)
 
 

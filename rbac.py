@@ -14,7 +14,13 @@ from flask import (
     url_for,
 )
 
-from auth import AUTH_COOKIE_NAME, SESSION_IDLE_TIMEOUT
+from auth import (
+    AUTH_COOKIE_NAME,
+    SESSION_IDLE_TIMEOUT,
+    _normalize_email,
+    _password_error,
+    password_hasher,
+)
 from models import (
     AuditLog,
     BreakGlassGrant,
@@ -564,6 +570,57 @@ def admin_panel():
         audit_logs=audit_logs,
         login_history=login_history,
     )
+
+
+@rbac.post("/admin/users")
+@roles_required("admin")
+def create_admin_user():
+    email = _normalize_email(request.form.get("email"))
+    password = request.form.get("password", "")
+    display_name = request.form.get("display_name", "").strip()[:120]
+    requested_roles = set(request.form.getlist("roles"))
+
+    if not email:
+        flash("To'g'ri email manzilini kiriting.", "danger")
+        return redirect(url_for("rbac.admin_panel"))
+    password_error = _password_error(password)
+    if password_error:
+        flash(password_error, "danger")
+        return redirect(url_for("rbac.admin_panel"))
+    if not requested_roles or not requested_roles.issubset(ROLE_NAMES):
+        flash("Kamida bitta mavjud rolni tanlang.", "danger")
+        return redirect(url_for("rbac.admin_panel"))
+    if db.session.execute(
+        db.select(User.id).where(User.email == email)
+    ).scalar_one_or_none():
+        flash("Bu email bilan foydalanuvchi allaqachon mavjud.", "danger")
+        return redirect(url_for("rbac.admin_panel"))
+
+    role_rows = db.session.execute(
+        db.select(Role).where(Role.name.in_(requested_roles))
+    ).scalars().all()
+    if {role.name for role in role_rows} != requested_roles:
+        flash("Tanlangan rollarni topib bo'lmadi.", "danger")
+        return redirect(url_for("rbac.admin_panel"))
+
+    user = User(
+        email=email,
+        display_name=display_name or None,
+        password_hash=password_hasher.hash(password),
+    )
+    user.roles = role_rows
+    db.session.add(user)
+    db.session.flush()
+    _audit(
+        "USER_CREATE",
+        "success",
+        user=g.current_user,
+        target="user:" + str(user.id),
+        details="roles=" + ",".join(sorted(requested_roles)),
+    )
+    db.session.commit()
+    flash("Foydalanuvchi yaratildi.", "success")
+    return redirect(url_for("rbac.admin_panel"))
 
 
 @rbac.post("/admin/users/<int:user_id>/roles")

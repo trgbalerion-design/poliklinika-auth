@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import auth as auth_module
 from app import create_app
-from models import EmailChallenge, User, UserSession, db, utc_now
+from models import AuditLog, EmailChallenge, PasswordResetToken, User, UserSession, db, utc_now
 
 
 class EmailTwoFactorTests(unittest.TestCase):
@@ -151,6 +151,195 @@ class EmailTwoFactorTests(unittest.TestCase):
                 db.session.scalar(db.select(db.func.count(UserSession.id))),
                 0,
             )
+
+    def test_password_reset_completion_revokes_sessions_and_token_is_single_use(self):
+        with self.app.app_context():
+            now = utc_now()
+            raw_token = "single-use-reset-token"
+            reset = PasswordResetToken(
+                user_id=self.user_id,
+                token_hash=auth_module._token_hash(raw_token),
+                created_at=now,
+                expires_at=now + timedelta(minutes=15),
+            )
+            old_session = UserSession(
+                user_id=self.user_id,
+                session_token_hash="old-reset-session",
+                created_at=now,
+                last_activity_at=now,
+                expires_at=now + timedelta(hours=8),
+            )
+            db.session.add_all([reset, old_session])
+            db.session.commit()
+
+        page = self.client.get(
+            "/reset-password",
+            query_string={"token": raw_token},
+        )
+        response = self.client.post(
+            "/reset-password",
+            data={
+                "_csrf_token": self._csrf(page),
+                "token": raw_token,
+                "password": "NewCorrectHorse!",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            user = db.session.get(User, self.user_id)
+            self.assertIsNotNone(user.password_hash)
+            self.assertTrue(
+                auth_module.password_hasher.verify(
+                    user.password_hash,
+                    "NewCorrectHorse!",
+                )
+            )
+            reset = db.session.execute(
+                db.select(PasswordResetToken)
+            ).scalar_one()
+            self.assertIsNotNone(reset.used_at)
+            old_session = db.session.execute(
+                db.select(UserSession)
+            ).scalar_one()
+            self.assertIsNotNone(old_session.revoked_at)
+
+        reused_page = self.client.get("/login")
+        reused = self.client.post(
+            "/reset-password",
+            data={
+                "_csrf_token": self._csrf(reused_page),
+                "token": raw_token,
+                "password": "AnotherCorrectHorse!",
+            },
+        )
+        self.assertEqual(reused.status_code, 400)
+
+    def test_idle_and_absolute_session_limits_are_enforced(self):
+        with self.app.app_context():
+            now = utc_now()
+            idle_session = UserSession(
+                user_id=self.user_id,
+                session_token_hash=auth_module._token_hash("idle-token"),
+                created_at=now - timedelta(hours=1),
+                last_activity_at=now - timedelta(minutes=31),
+                expires_at=now + timedelta(hours=8),
+            )
+            db.session.add(idle_session)
+            db.session.commit()
+
+        client = self.app.test_client()
+        client.set_cookie("poliklinika_session", "idle-token")
+        response = client.get("/dashboard")
+        self.assertEqual(response.status_code, 403)
+        with self.app.app_context():
+            idle_session = db.session.execute(
+                db.select(UserSession).where(
+                    UserSession.session_token_hash
+                    == auth_module._token_hash("idle-token")
+                )
+            ).scalar_one()
+            self.assertIsNotNone(idle_session.revoked_at)
+
+        with self.app.app_context():
+            now = utc_now()
+            absolute_session = UserSession(
+                user_id=self.user_id,
+                session_token_hash=auth_module._token_hash("expired-token"),
+                created_at=now - timedelta(hours=9),
+                last_activity_at=now,
+                expires_at=now - timedelta(seconds=1),
+            )
+            db.session.add(absolute_session)
+            db.session.commit()
+
+        client = self.app.test_client()
+        client.set_cookie("poliklinika_session", "expired-token")
+        response = client.get("/dashboard")
+        self.assertEqual(response.status_code, 403)
+        with self.app.app_context():
+            absolute_session = db.session.execute(
+                db.select(UserSession).where(
+                    UserSession.session_token_hash
+                    == auth_module._token_hash("expired-token")
+                )
+            ).scalar_one()
+            self.assertIsNotNone(absolute_session.revoked_at)
+
+    def test_password_reset_request_sends_email_in_production_mode(self):
+        self.app.config["TESTING"] = False
+        self.app.config["EXPOSE_RESET_LINKS"] = False
+        page = self.client.get("/forgot-password")
+        sent = []
+        with patch.object(
+            auth_module,
+            "_send_email",
+            side_effect=lambda recipient, subject, body: sent.append(
+                (recipient, subject, body)
+            ),
+        ):
+            response = self.client.post(
+                "/forgot-password",
+                data={
+                    "_csrf_token": self._csrf(page),
+                    "email": "email-user@gmail.com",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(sent[0][0], "email-user@gmail.com")
+        self.assertIn("/reset-password", sent[0][2])
+        with self.app.app_context():
+            token = db.session.execute(
+                db.select(PasswordResetToken)
+            ).scalar_one()
+            self.assertIsNotNone(token.expires_at)
+
+    def test_login_is_limited_by_ip_after_many_failures(self):
+        with self.app.app_context():
+            db.session.add_all(
+                [
+                    AuditLog(
+                        action="login_failed",
+                        status="failed",
+                        ip_address="127.0.0.1",
+                    )
+                    for _ in range(auth_module.IP_LOGIN_LIMIT)
+                ]
+            )
+            db.session.commit()
+
+        page = self.client.get("/login")
+        response = self.client.post(
+            "/login",
+            data={
+                "_csrf_token": self._csrf(page),
+                "email": "email-user@gmail.com",
+                "password": "WrongPassword!",
+            },
+        )
+        self.assertEqual(response.status_code, 429)
+
+    def test_password_reset_request_is_limited_by_ip(self):
+        for index in range(auth_module.IP_RESET_REQUEST_LIMIT):
+            page = self.client.get("/forgot-password")
+            response = self.client.post(
+                "/forgot-password",
+                data={
+                    "_csrf_token": self._csrf(page),
+                    "email": "unknown{}@example.com".format(index),
+                },
+            )
+            self.assertEqual(response.status_code, 200)
+
+        page = self.client.get("/forgot-password")
+        response = self.client.post(
+            "/forgot-password",
+            data={
+                "_csrf_token": self._csrf(page),
+                "email": "unknown@example.com",
+            },
+        )
+        self.assertEqual(response.status_code, 429)
 
     def test_login_fails_closed_when_smtp_is_not_configured(self):
         page = self.client.get("/login")

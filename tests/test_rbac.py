@@ -214,6 +214,121 @@ class RBACTests(unittest.TestCase):
             self.assertEqual(updated.vitals["blood_pressure"], "120/80")
             self.assertEqual(updated.vitals["temperature_c"], 36.7)
 
+    def test_admin_can_create_user_and_non_admin_is_denied(self):
+        with self.app.app_context():
+            admin = self._new_user("admin@example.com", ["admin"])
+            patient = self._new_user("patient@example.com", ["bemor"])
+            admin_id = admin.id
+            patient_id = patient.id
+            admin_client = self._authenticated_client(admin_id)
+            patient_client = self._authenticated_client(patient_id)
+
+        page = admin_client.get("/admin")
+        response = admin_client.post(
+            "/admin/users",
+            data={
+                "_csrf_token": self._csrf(page),
+                "display_name": "Yangi Bemor",
+                "email": "new-user@example.com",
+                "password": "AnotherCorrectHorse!",
+                "roles": "bemor",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            user = db.session.execute(
+                db.select(User).where(User.email == "new-user@example.com")
+            ).scalar_one()
+            self.assertEqual({role.name for role in user.roles}, {"bemor"})
+            self.assertEqual(
+                db.session.scalar(
+                    db.select(db.func.count(AuditLog.id)).where(
+                        AuditLog.action == "USER_CREATE",
+                        AuditLog.status == "success",
+                    )
+                ),
+                1,
+            )
+
+        denied_page = patient_client.get("/forgot-password")
+        denied = patient_client.post(
+            "/admin/users",
+            data={
+                "_csrf_token": self._csrf(denied_page),
+                "email": "forbidden@example.com",
+                "password": "AnotherCorrectHorse!",
+                "roles": "admin",
+            },
+        )
+        self.assertEqual(denied.status_code, 403)
+        with self.app.app_context():
+            forbidden = db.session.execute(
+                db.select(User).where(User.email == "forbidden@example.com")
+            ).scalar_one_or_none()
+            self.assertIsNone(forbidden)
+
+    def test_admin_create_rejects_unknown_role_duplicate_and_weak_password(self):
+        with self.app.app_context():
+            admin = self._new_user("admin@example.com", ["admin"])
+            existing = self._new_user("existing@example.com", ["bemor"])
+            client = self._authenticated_client(admin.id)
+
+        page = client.get("/admin")
+
+        unknown_role = client.post(
+            "/admin/users",
+            data={
+                "_csrf_token": self._csrf(page),
+                "email": "unknown-role@example.com",
+                "password": "AnotherCorrectHorse!",
+                "roles": "superadmin",
+            },
+        )
+        self.assertEqual(unknown_role.status_code, 302)
+
+        weak_page = client.get("/admin")
+        weak = client.post(
+            "/admin/users",
+            data={
+                "_csrf_token": self._csrf(weak_page),
+                "email": "weak@example.com",
+                "password": "short",
+                "roles": "bemor",
+            },
+        )
+        self.assertEqual(weak.status_code, 302)
+
+        duplicate_page = client.get("/admin")
+        duplicate = client.post(
+            "/admin/users",
+            data={
+                "_csrf_token": self._csrf(duplicate_page),
+                "email": "existing@example.com",
+                "password": "AnotherCorrectHorse!",
+                "roles": "bemor",
+            },
+        )
+        self.assertEqual(duplicate.status_code, 302)
+        with self.app.app_context():
+            self.assertIsNone(
+                db.session.execute(
+                    db.select(User).where(User.email == "unknown-role@example.com")
+                ).scalar_one_or_none()
+            )
+            self.assertIsNone(
+                db.session.execute(
+                    db.select(User).where(User.email == "weak@example.com")
+                ).scalar_one_or_none()
+            )
+            self.assertEqual(
+                db.session.scalar(
+                    db.select(db.func.count(User.id)).where(
+                        User.email == "existing@example.com"
+                    )
+                ),
+                1,
+            )
+
     def test_admin_cannot_change_own_roles_but_can_change_another_user(self):
         with self.app.app_context():
             admin = self._new_user("admin@example.com", ["admin"])
@@ -285,11 +400,31 @@ class RBACTests(unittest.TestCase):
             client = self._authenticated_client(admin.id)
         response = client.post("/admin/users/1/roles", data={"roles": "bemor"})
         self.assertEqual(response.status_code, 400)
+        create_response = client.post(
+            "/admin/users",
+            data={
+                "email": "csrf-user@example.com",
+                "password": "AnotherCorrectHorse!",
+                "roles": "bemor",
+            },
+        )
+        self.assertEqual(create_response.status_code, 400)
         with self.app.app_context():
             event = db.session.execute(
-                db.select(AuditLog).where(AuditLog.action == "ACCESS_DENIED")
-            ).scalar_one()
+                db.select(AuditLog)
+                .where(
+                    AuditLog.action == "ACCESS_DENIED",
+                    AuditLog.details == "csrf_validation_failed",
+                )
+                .order_by(AuditLog.id.desc())
+            ).scalars().first()
+            self.assertIsNotNone(event)
             self.assertEqual(event.details, "csrf_validation_failed")
+            self.assertIsNone(
+                db.session.execute(
+                    db.select(User).where(User.email == "csrf-user@example.com")
+                ).scalar_one_or_none()
+            )
 
     def test_operator_can_bootstrap_initial_admin_from_cli(self):
         with self.app.app_context():
