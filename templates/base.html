@@ -64,7 +64,6 @@
         </a>
         <nav class="public-nav" aria-label="Foydalanuvchi menyusi">
           <a class="public-login" href="{{ url_for('auth.login') }}">Kirish</a>
-          <a class="btn btn-primary public-register" href="{{ url_for('auth.register') }}">Ro'yxatdan o'tish</a>
         </nav>
       </header>
       <main class="container auth-container">
@@ -84,7 +83,6 @@
           <p class="text-body-secondary">Tibbiy ma'lumotlaringiz va xizmatlaringizni qulay boshqaring.</p>
           <div class="welcome-actions">
             <a class="btn btn-primary" href="{{ url_for('auth.login') }}">Saytga kirish</a>
-            <a class="btn btn-outline-primary" href="{{ url_for('auth.register') }}">Ro'yxatdan o'tish</a>
           </div>
         </section>
       {% endblock %}

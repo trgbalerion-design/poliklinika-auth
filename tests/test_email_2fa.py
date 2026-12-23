@@ -78,23 +78,13 @@ class EmailTwoFactorTests(unittest.TestCase):
         self.assertEqual(message["From"], "sender@gmail.com")
         self.assertIn("123456", message.get_content())
 
-    def test_registration_does_not_require_a_phone_number(self):
-        page = self.client.get("/register")
-        response = self.client.post(
-            "/register",
-            data={
-                "_csrf_token": self._csrf(page),
-                "email": "new-user@gmail.com",
-                "password": "AnotherCorrectHorse!",
-            },
-        )
+    def test_public_registration_is_disabled(self):
+        response = self.client.get("/register")
+        self.assertEqual(response.status_code, 404)
 
-        self.assertEqual(response.status_code, 302)
-        with self.app.app_context():
-            user = db.session.execute(
-                db.select(User).where(User.email == "new-user@gmail.com")
-            ).scalar_one()
-            self.assertIsNone(user.phone_number)
+        login_page = self.client.get("/login")
+        self.assertEqual(login_page.status_code, 200)
+        self.assertNotIn("Ro'yxatdan o'tish", login_page.get_data(as_text=True))
 
     def test_email_code_expires_after_ten_minutes_and_completes_login(self):
         response, code, destination = self._start_login_and_capture_code()

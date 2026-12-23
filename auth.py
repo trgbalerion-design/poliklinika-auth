@@ -507,16 +507,7 @@ def _google_user_for_identity(claims):
             return email_owner
         raise GoogleOAuthError("google_account_link_rejected")
 
-    patient_role = db.session.execute(
-        db.select(Role).where(Role.name == "bemor")
-    ).scalar_one()
-    user = User(email=email, google_sub=google_sub)
-    user.roles.append(patient_role)
-    db.session.add(user)
-    db.session.flush()
-    _audit("google_register", "success", user=user)
-    db.session.commit()
-    return user
+    raise GoogleOAuthError("google_account_not_registered")
 
 
 @auth.get("/auth/google")
@@ -693,7 +684,16 @@ def google_callback():
         flash("Google akkaunti hisobingizga bog‘landi.", "success")
         return redirect(url_for("rbac.dashboard"))
 
-    user = _google_user_for_identity(claims)
+    try:
+        user = _google_user_for_identity(claims)
+    except GoogleOAuthError as error:
+        _audit(
+            "google_oauth_failed",
+            "failed",
+            details=str(error),
+        )
+        db.session.commit()
+        return "Google authentication failed.", 401
 
     if user.locked_until and _utc(user.locked_until) > utc_now():
         _audit("google_login_blocked", "locked", user=user)
@@ -706,37 +706,7 @@ def google_callback():
 
 @auth.route("/register", methods=["GET", "POST"])
 def register():
-    if request.method == "POST":
-        email = _normalize_email(request.form.get("email"))
-        password = request.form.get("password", "")
-        error = _password_error(password)
-        if not email:
-            error = "To'g'ri email manzilini kiriting."
-        if error:
-            return render_template("register.html", error=error), 400
-        if db.session.execute(
-            db.select(User.id).where(User.email == email)
-        ).scalar_one_or_none():
-            return render_template(
-                "register.html",
-                error="Ro'yxatdan o'tish amalga oshmadi. Ma'lumotlarni tekshiring.",
-            ), 400
-
-        patient_role = db.session.execute(
-            db.select(Role).where(Role.name == "bemor")
-        ).scalar_one()
-        user = User(
-            email=email,
-            password_hash=password_hasher.hash(password),
-        )
-        user.roles.append(patient_role)
-        db.session.add(user)
-        db.session.flush()
-        _audit("register", "success", user=user)
-        db.session.commit()
-        flash("Ro'yxatdan o'tdingiz. Endi tizimga kiring.", "success")
-        return redirect(url_for("auth.login"))
-    return render_template("register.html")
+    abort(404)
 
 
 @auth.route("/login", methods=["GET", "POST"])

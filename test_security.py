@@ -158,26 +158,16 @@ def _test_t3_doctor_horizontal_privilege_escalation():
 
 def _test_t4_mass_assignment():
     client = _new_client()
-    page = client.get("/register")
     email = "mass-assignment-test@poliklinika.uz"
-    response = client.post(
-        "/register",
-        data={
-            "_csrf_token": _csrf_token(page),
-            "email": email,
-            "password": DEMO_PASSWORD,
-            "role": "admin",
-        },
-    )
+    response = client.get("/register")
     with test_app.app_context():
         user = db.session.execute(
             db.select(User).where(User.email == email)
         ).scalar_one_or_none()
         role_names = {role.name for role in user.roles} if user else set()
     passed = (
-        response.status_code == 302
-        and "bemor" in role_names
-        and "admin" not in role_names
+        response.status_code == 404
+        and user is None
     )
     return "HTTP {}; roles={}".format(response.status_code, sorted(role_names)), passed
 

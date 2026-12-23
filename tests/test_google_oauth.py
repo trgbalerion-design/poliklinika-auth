@@ -149,39 +149,24 @@ class GoogleOAuthTests(unittest.TestCase):
             ).scalar_one()
             self.assertEqual(event.status, "failed")
 
-    def test_pkce_callback_verifies_jwt_and_creates_patient(self):
+    def test_pkce_callback_does_not_create_unregistered_patient(self):
         state, nonce, verifier = self._begin_flow()
         token = self._id_token(nonce, "patient@example.com", "google-subject")
-        sent_emails = []
         with patch.object(
             auth_module,
             "_google_json_request",
             side_effect=self._google_response(token, verifier),
-        ), patch.object(
-            auth_module,
-            "_send_email",
-            side_effect=lambda recipient, subject, body: sent_emails.append(
-                (recipient, body)
-            ),
         ):
             response = self.client.get(
                 "/auth/google/callback",
                 query_string={"state": state, "code": "authorization-code"},
             )
-        response = self._finish_email_login(
-            self.client, response, sent_emails[-1]
-        )
-        self.assertEqual(response.status_code, 302)
-        self.assertIn("HttpOnly", response.headers.get("Set-Cookie", ""))
+        self.assertEqual(response.status_code, 401)
         with self.app.app_context():
             user = db.session.execute(
                 db.select(User).where(User.email == "patient@example.com")
-            ).scalar_one()
-            self.assertEqual(user.google_sub, "google-subject")
-            self.assertEqual({role.name for role in user.roles}, {"bemor"})
-            self.assertEqual(
-                db.session.scalar(db.select(db.func.count(UserSession.id))), 1
-            )
+            ).scalar_one_or_none()
+            self.assertIsNone(user)
 
     def test_verified_google_email_links_existing_password_account(self):
         with self.app.app_context():
