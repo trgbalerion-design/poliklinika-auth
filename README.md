@@ -37,8 +37,7 @@ bazaga qo'shadi; avvalgi kartalar shifokor biriktirish jadvaliga ko'chiriladi.
 
 ## Auth funksiyalari
 
-- Faqat mavjud akkauntlar bilan kirish; yangi foydalanuvchilar administrator
-  tomonidan yaratiladi; parollar Argon2id bilan xeshlanadi va keng
+- Ro'yxatdan o'tish va kirish; parollar Argon2id bilan xeshlanadi va keng
   tarqalgan parollar rad etiladi.
 - Ketma-ket 5 ta noto'g'ri credential urinishidan keyin akkaunt 5 daqiqaga
   bloklanadi; hodisalar `audit_logs` ga yoziladi.

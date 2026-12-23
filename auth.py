@@ -507,7 +507,16 @@ def _google_user_for_identity(claims):
             return email_owner
         raise GoogleOAuthError("google_account_link_rejected")
 
-    raise GoogleOAuthError("google_account_not_registered")
+    patient_role = db.session.execute(
+        db.select(Role).where(Role.name == "bemor")
+    ).scalar_one()
+    user = User(email=email, google_sub=google_sub)
+    user.roles.append(patient_role)
+    db.session.add(user)
+    db.session.flush()
+    _audit("google_register", "success", user=user)
+    db.session.commit()
+    return user
 
 
 @auth.get("/auth/google")
@@ -706,7 +715,39 @@ def google_callback():
 
 @auth.route("/register", methods=["GET", "POST"])
 def register():
-    abort(404)
+    if g.get("current_user") is not None:
+        return redirect(url_for("rbac.dashboard"))
+    if request.method == "POST":
+        email = _normalize_email(request.form.get("email"))
+        password = request.form.get("password", "")
+        error = _password_error(password)
+        if not email:
+            error = "To'g'ri email manzilini kiriting."
+        if error:
+            return render_template("register.html", error=error), 400
+        if db.session.execute(
+            db.select(User.id).where(User.email == email)
+        ).scalar_one_or_none():
+            return render_template(
+                "register.html",
+                error="Ro'yxatdan o'tish amalga oshmadi. Ma'lumotlarni tekshiring.",
+            ), 400
+
+        patient_role = db.session.execute(
+            db.select(Role).where(Role.name == "bemor")
+        ).scalar_one()
+        user = User(
+            email=email,
+            password_hash=password_hasher.hash(password),
+        )
+        user.roles.append(patient_role)
+        db.session.add(user)
+        db.session.flush()
+        _audit("register", "success", user=user)
+        db.session.commit()
+        flash("Ro'yxatdan o'tdingiz. Endi tizimga kiring.", "success")
+        return redirect(url_for("auth.login"))
+    return render_template("register.html")
 
 
 @auth.route("/login", methods=["GET", "POST"])
