@@ -547,12 +547,22 @@ def admin_panel():
     audit_logs = db.session.execute(
         db.select(AuditLog).order_by(AuditLog.timestamp.desc()).limit(100)
     ).scalars()
+    login_history = db.session.execute(
+        db.select(AuditLog)
+        .where(
+            AuditLog.action == "login",
+            AuditLog.status == "success",
+        )
+        .order_by(AuditLog.timestamp.desc())
+        .limit(100)
+    ).scalars().all()
     return render_template(
         "admin_panel.html",
         users=users,
         roles=roles,
         active_sessions=active_sessions,
         audit_logs=audit_logs,
+        login_history=login_history,
     )
 
 

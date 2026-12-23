@@ -78,6 +78,27 @@
   </div>
 </section>
 
+<section class="mb-5">
+  <h2 class="h5">Saytga kirganlar</h2>
+  <div class="table-responsive">
+    <table class="table table-striped align-middle">
+      <thead><tr><th>Foydalanuvchi</th><th>Email</th><th>Kirish vaqti</th><th>IP manzil</th></tr></thead>
+      <tbody>
+      {% for entry in login_history %}
+        <tr>
+          <td>{{ entry.user.display_name or "Foydalanuvchi" if entry.user else "—" }}</td>
+          <td>{{ entry.user.email if entry.user else "—" }}</td>
+          <td>{{ entry.timestamp }}</td>
+          <td>{{ entry.ip_address or "—" }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4" class="text-body-secondary">Kirish hodisalari yo'q.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
 <section>
   <h2 class="h5">So'nggi audit yozuvlari</h2>
   <div class="table-responsive">

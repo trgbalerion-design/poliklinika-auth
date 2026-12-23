@@ -304,6 +304,45 @@ class RBACTests(unittest.TestCase):
             user = db.session.get(User, user_id)
             self.assertIn("admin", {role.name for role in user.roles})
 
+    def test_admin_sees_only_successful_login_history(self):
+        with self.app.app_context():
+            admin = self._new_user("admin@example.com", ["admin"])
+            user = self._new_user("user@example.com", ["bemor"])
+            db.session.add_all(
+                [
+                    AuditLog(
+                        user_id=user.id,
+                        action="login",
+                        status="success",
+                        ip_address="127.0.0.1",
+                    ),
+                    AuditLog(
+                        user_id=user.id,
+                        action="login",
+                        status="failed",
+                        ip_address="127.0.0.2",
+                    ),
+                    AuditLog(
+                        user_id=admin.id,
+                        action="logout",
+                        status="success",
+                        ip_address="127.0.0.3",
+                    ),
+                ]
+            )
+            db.session.commit()
+            client = self._authenticated_client(admin.id)
+
+        response = client.get("/admin")
+        html = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Saytga kirganlar", html)
+        login_panel = html.split("Saytga kirganlar", 1)[1].split("So'nggi audit yozuvlari", 1)[0]
+        self.assertIn("user@example.com", login_panel)
+        self.assertIn("127.0.0.1", login_panel)
+        self.assertNotIn("127.0.0.2", login_panel)
+        self.assertNotIn("127.0.0.3", login_panel)
+
     def test_registrator_opens_record_without_diagnosis_access(self):
         with self.app.app_context():
             registrar = self._new_user("registrar@example.com", ["registrator"])
